@@ -1,0 +1,40 @@
+{
+  "name": "qa-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "lint": "next lint",
+    "db:setup": "tsx scripts/setup_db.ts",
+    "test:security": "tsx tests/m1_security.test.ts"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "drizzle-orm": "0.45.4",
+    "lucide-react": "^1.68.0",
+    "next": "15.5.29",
+    "otplib": "^12.0.1",
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "zod": "3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "19.0.2",
+    "@types/react-dom": "19.0.2",
+    "autoprefixer": "^10.4.20",
+    "drizzle-kit": "0.31.11",
+    "postcss": "^8.4.49",
+    "puppeteer-core": "^25.16.0",
+    "tailwindcss": "3.4.17",
+    "tsx": "4.23.15",
+    "typescript": "^5.7.2"
+  }
+}

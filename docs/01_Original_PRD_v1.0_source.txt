@@ -1,0 +1,765 @@
+QUALITY ASSURANCE MANAGEMENT SYSTEM
+Product Requirements Document (PRD)
+Version: 1.0
+Status: Approved for Development Planning
+Product Type: Multi-company Online QA Management Platform
+Initial Scope: Inline QC, Midline QC, Final QC
+________________________________________
+1. Product Overview
+1.1 Objective
+Build an online Quality Assurance Management System for furniture and handicraft manufacturing companies.
+The system will digitize the complete quality inspection process, from initial production approval to final inspection before dispatch.
+The platform must provide:
+•	Centralized QC management.
+•	Product and order-based inspections.
+•	CAD drawing-based inspection.
+•	Digital defect marking.
+•	Secure photographic evidence.
+•	Rework and rejection management.
+•	Production approval controls.
+•	Inspector accountability.
+•	Complete inspection history.
+•	Company-wise data separation.
+1.2 Development Philosophy
+The application must be modular.
+Each QC stage must work as an independent module but share the same underlying inspection engine, product master, order master, evidence system, users and reporting infrastructure.
+Adding future inspection stages must not require rebuilding the existing system.
+2. Scope
+Phase 1 – Initial Release
+Module	Status
+Company Management	In Scope
+User Management	In Scope
+Product Master	In Scope
+Customer Master	In Scope
+Sales Order / Production Order	In Scope
+CAD Drawing Management	In Scope
+Inline QC	In Scope
+Midline QC	In Scope
+Final QC	In Scope
+Rework Management	In Scope
+Rejection Management	In Scope
+Camera Evidence System	In Scope
+Dashboard	In Scope
+Reports	In Scope
+Audit Logs	In Scope
+Phase 2 – Future Development
+1.	Raw Material QC.
+2.	Component QC.
+3.	Assembled White Goods QC.
+4.	Advanced defect analytics.
+5.	Supplier quality ratings.
+6.	Advanced production analytics.
+These stages should be anticipated in the architecture but not developed in Phase 1.
+3. User Roles and Permissions
+3.1 Company Admin
+•	Manage company profile.
+•	Add users.
+•	Assign user roles.
+•	Manage products and CAD drawings.
+•	Manage customers and orders.
+•	Configure QC parameters.
+•	Access company reports.
+3.2 QC Manager
+•	View all company QC requests.
+•	Assign inspections to inspectors.
+•	Approve or reject QC submissions where approval is required.
+•	Monitor rework.
+•	Review inspection photographs.
+•	Escalate critical defects.
+•	Generate reports.
+3.3 QC Inspector
+•	View assigned inspections.
+•	Perform inspections.
+•	Capture photographs.
+•	Mark CAD drawing defects.
+•	Submit Pass, Rework or Rejection.
+•	Perform reinspection.
+Inspectors must not be able to silently modify previously submitted inspections.
+3.4 Production Manager
+•	View QC results.
+•	View production clearance.
+•	Receive rework instructions.
+•	Assign rework to production staff.
+•	Submit rework completion.
+•	View production-related QC history.
+3.5 Production Staff
+•	View assigned rework.
+•	Update work progress.
+•	Submit rework completion.
+•	Capture after-rework evidence through the application.
+3.6 Management / Viewer
+•	View dashboards.
+•	View QC performance.
+•	View inspection history.
+•	View reports.
+•	No inspection modification permissions.
+4. Company and Product Master
+4.1 Company Master
+Fields:
+•	Company ID (system-generated).
+•	Company name.
+•	Company logo.
+•	Address.
+•	Contact information.
+•	Company watermark configuration.
+•	Active/inactive status.
+•	Storage allocation.
+•	Created date.
+Company name and branding must be automatically associated with inspection photographs.
+4.2 Product Master
+Every product must have a unique product record.
+Fields:
+•	Product ID.
+•	Product SKU.
+•	Product name.
+•	Product description.
+•	Product category.
+•	Product images.
+•	Material.
+•	Dimensions.
+•	Finish.
+•	Construction specifications.
+•	CAD drawing.
+•	CAD drawing version.
+•	QC checklist.
+•	Inline polishing sequence.
+•	Inspection requirements.
+•	Active/inactive status.
+Product-specific polishing configuration
+Provide a configuration field:
+Inline Polishing Workflow
+•	Option A: Inspect unpolished samples → QC Pass → Polish samples → Production approval.
+•	Option B: Inspect unpolished samples → Polish samples → Reinspect polished samples → Production approval.
+•	Option C: No polishing required.
+•	Option D: Custom product-specific sequence.
+The system must not assume that all products follow the same polishing process.
+5. Order Management
+Each QC inspection must be linked to a production order.
+Order fields:
+•	Production Order Number.
+•	Sales Order Number.
+•	Customer.
+•	Company.
+•	Product.
+•	Product SKU.
+•	Order quantity.
+•	Production quantity.
+•	Delivery date.
+•	Production start date.
+•	Product specifications.
+•	CAD drawing version.
+•	Production status.
+One production order may contain multiple products.
+Each product line must have its own QC workflow.
+The application must support multiple production batches under one product order.
+6. Inline QC Module
+6.1 Purpose
+Inline QC is the first production quality approval checkpoint.
+No mass production should begin until the required initial sample inspection is passed and all configured polishing requirements are completed.
+6.2 Sampling Rule
+The finalized sampling rule is:
+Inspect the first 5 pieces of every production order product line.
+This rule applies irrespective of order quantity.
+The system must record:
+•	Total order quantity.
+•	Required sample quantity.
+•	Actual inspected quantity.
+•	Passed sample quantity.
+•	Failed sample quantity.
+The sampling rule should be configurable by an authorized administrator in a future settings update, without changing the underlying QC engine.
+6.3 Inline QC Workflow
+1.	Production manager creates an Inline QC request.
+2.	System retrieves the product and order information.
+3.	System retrieves the applicable CAD drawing.
+4.	QC manager assigns an inspector.
+5.	Inspector opens the inspection on mobile/tablet.
+6.	Inspector reviews product specifications.
+7.	Inspector checks the first 5 unpolished pieces.
+8.	Inspector marks relevant areas on the CAD drawing.
+9.	Inspector captures required photographs.
+10.	Inspector records measurements and defects.
+11.	Inspector submits the inspection result.
+12.	QC manager reviews the result if approval is configured.
+13.	If passed, the system follows the product-specific polishing sequence.
+14.	Any required polished-sample inspection is completed.
+15.	Production receives final inline clearance.
+6.4 Inline QC Checklist
+Checklist should be configurable by product category.
+Example:
+•	Dimensions.
+•	Length.
+•	Width.
+•	Height.
+•	Thickness.
+•	Material quality.
+•	Joint quality.
+•	Construction.
+•	Panel alignment.
+•	Surface condition.
+•	Edge finishing.
+•	Hardware positioning.
+•	Assembly quality.
+•	Product-specific requirements.
+Each checklist item should support:
+•	Pass.
+•	Fail.
+•	Not Applicable.
+•	Measurement value.
+•	Remarks.
+•	Photo evidence where required.
+6.5 Production Clearance
+Production status should be automatically controlled.
+Possible states:
+•	Awaiting Inline QC.
+•	Inline QC Assigned.
+•	Inspection In Progress.
+•	QC Failed.
+•	Rework Required.
+•	Awaiting Reinspection.
+•	Awaiting Polishing.
+•	Awaiting Final Inline Approval.
+•	Production Cleared.
+A production user must not be able to manually bypass mandatory Inline QC clearance.
+7. Midline QC Module
+7.1 Purpose
+Midline QC checks products during ongoing production.
+It identifies defects before the entire production quantity is completed.
+7.2 Workflow
+1.	Production manager requests Midline QC.
+2.	QC manager assigns inspector.
+3.	Inspector opens the order and batch.
+4.	Inspector views CAD drawing and product specifications.
+5.	Inspector selects inspected quantity.
+6.	Inspector checks product quality.
+7.	Inspector records defects and measurements.
+8.	Inspector captures photographs.
+9.	Inspector submits Pass, Rework or Rejection.
+10.	Production receives the inspection result.
+11.	Rework tasks are created where necessary.
+7.3 Midline Sampling
+Unlike Inline QC, Midline sampling must be configurable.
+Configuration options:
+•	Fixed quantity.
+•	Percentage of production quantity.
+•	Every production batch.
+•	Every production milestone.
+•	Manual quantity selected by QC manager.
+The system must record the reason whenever a manual sampling quantity is used.
+7.4 Midline Checklist
+•	Product dimensions.
+•	Material consistency.
+•	Assembly.
+•	Joint strength.
+•	Panel alignment.
+•	Surface quality.
+•	Finishing.
+•	Colour consistency.
+•	Hardware.
+•	Production defects.
+•	Product-specific checkpoints.
+8. Final QC Module
+8.1 Purpose
+Final QC ensures the product meets the approved quality specifications before packing and dispatch.
+8.2 Workflow
+1.	Production manager requests Final QC.
+2.	QC manager assigns inspector.
+3.	Inspector opens the order.
+4.	Inspector views product CAD drawing.
+5.	Inspector checks finished products.
+6.	Inspector records inspected quantity.
+7.	Inspector records accepted and rejected quantities.
+8.	Inspector captures photographs.
+9.	Inspector submits inspection.
+10.	QC manager approves or escalates where required.
+11.	Approved quantity receives Final QC clearance.
+12.	Rejected/rework quantities remain blocked from dispatch.
+8.3 Final QC Checklist
+•	Overall appearance.
+•	Dimensions.
+•	Finish quality.
+•	Colour consistency.
+•	Surface scratches.
+•	Dents and cracks.
+•	Assembly.
+•	Hardware.
+•	Stability.
+•	Functionality.
+•	Cleanliness.
+•	Product completeness.
+•	Packaging quality.
+•	Product labelling.
+•	Customer-specific requirements.
+8.4 Dispatch Clearance
+Dispatch clearance must be quantity-based.
+Example:
+Order quantity: 100 pieces.
+•	Accepted: 92.
+•	Rework: 5.
+•	Rejected: 3.
+•	Dispatch eligible: 92.
+The 5 rework pieces must be reinspected before they can receive clearance.
+The 3 rejected pieces cannot be dispatched unless an authorized disposition process is completed.
+9. QC Decision Engine
+Every inspection must support three primary decisions.
+9.1 PASS
+•	Inspection is accepted.
+•	Accepted quantity is recorded.
+•	QC clearance is generated.
+•	Next permitted workflow stage becomes available.
+9.2 REWORK
+•	Defect details are mandatory.
+•	Before-rework photographs are mandatory.
+•	Rework department is assigned.
+•	Responsible person is assigned.
+•	Target completion date can be assigned.
+•	After-rework photographs are mandatory.
+•	Reinspection is required.
+9.3 REJECTION
+•	Rejection reason is mandatory.
+•	Rejected quantity is mandatory.
+•	Defect photographs are mandatory.
+•	Rejection severity is recorded.
+•	QC manager is notified.
+•	Rejected quantity is blocked from production clearance or dispatch as applicable.
+9.4 Partial Pass
+The system must support mixed outcomes within one inspection.
+Example:
+100 pieces inspected:
+•	85 Pass.
+•	10 Rework.
+•	5 Rejection.
+The system must track each quantity independently.
+The same physical quantity must never be counted twice as accepted.
+10. Rework Management
+Rework must be a dedicated module rather than just a status inside an inspection.
+10.1 Rework Record
+Fields:
+•	Rework ID.
+•	Original QC Inspection ID.
+•	Company.
+•	Order number.
+•	Product.
+•	Production batch.
+•	Defect category.
+•	Defect description.
+•	Defect location.
+•	Affected quantity.
+•	Severity.
+•	Responsible department.
+•	Assigned person.
+•	Assigned date.
+•	Target completion date.
+•	Rework status.
+10.2 Rework Status
+•	Open.
+•	Assigned.
+•	In Progress.
+•	Rework Completed.
+•	Awaiting QC Reinspection.
+•	Reinspection Passed.
+•	Reinspection Failed.
+•	Rejected.
+•	Closed.
+10.3 Evidence Requirements
+Before rework:
+•	Original defect photograph.
+•	Company watermark.
+•	Server timestamp.
+•	Inspector details.
+•	Defect description.
+After rework:
+•	New photograph.
+•	Company watermark.
+•	Server timestamp.
+•	Rework completion details.
+•	Responsible person.
+Before and after images must be displayed side by side.
+The original photograph must never be replaced by the corrected photograph.
+10.4 Rework History
+Maintain every rework attempt.
+Example:
+Inspection 001 → Rework 001 → Reinspection Failed → Rework 002 → Reinspection Passed.
+All events must remain accessible.
+11. CAD Drawing and Digital Inspection Marking
+11.1 Supported Formats
+Initial release:
+•	PDF.
+•	PNG.
+•	JPG.
+•	JPEG.
+Future support:
+•	DXF.
+•	DWG through a compatible drawing viewer or conversion service.
+11.2 CAD Viewer
+Features:
+•	Zoom in/out.
+•	Pan.
+•	Full-screen view.
+•	Multiple drawing pages.
+•	Front/side/top views.
+•	Drawing version.
+•	Drawing annotations.
+11.3 Inspection Marking
+The inspector should be able to select and mark:
+•	Panel.
+•	Component.
+•	Edge.
+•	Joint.
+•	Surface.
+•	Hardware location.
+Each marking should support:
+•	Pass.
+•	Defect.
+•	Rework.
+•	Rejected.
+Each marked area can be linked to a defect record and photographs.
+Store annotations as separate coordinate data linked to the drawing version, rather than permanently modifying the original CAD file.
+12. Secure Camera and Evidence System
+This module is critical and must be developed carefully.
+12.1 Camera Capture
+•	Camera must open inside the application.
+•	Use live camera capture.
+•	No normal gallery upload.
+•	No file picker for mandatory QC photographs.
+•	Support front/rear camera selection where available.
+•	Support multiple photographs.
+•	Show preview before submission.
+•	Allow retaking before submission.
+•	Upload directly to private storage.
+12.2 Automatic Watermark
+Every image must be watermarked with:
+•	Company logo.
+•	Company name.
+•	Production order number.
+•	Product SKU.
+•	QC stage.
+•	QC inspection ID.
+•	Inspector name.
+•	Capture timestamp.
+•	Unique image ID.
+Watermarking should occur server-side or through a trusted image-processing service.
+12.3 Timestamp Integrity
+Store separate timestamps:
+•	Capture timestamp from the device.
+•	Server receipt timestamp.
+•	Upload completion timestamp.
+•	Submission timestamp.
+The server timestamp must be authoritative.
+The application must not permit users to manually edit the authoritative inspection timestamp.
+12.4 Image Storage
+Store:
+•	Original captured image.
+•	Watermarked image.
+•	Image metadata.
+•	SHA-256 integrity hash.
+•	Associated inspection reference.
+•	Storage object reference.
+•	Upload status.
+Original evidence should be retained in private storage with access restrictions.
+12.5 Screenshot and Download Protection
+Implement reasonable protection:
+•	Disable right-click image saving.
+•	Do not expose public image URLs.
+•	Use authenticated image access.
+•	Avoid browser-based direct download controls.
+•	Use short-lived signed viewing URLs.
+•	Prevent ordinary image access outside the application.
+•	Add visible watermarks to all viewed evidence.
+Important technical limitation: A normal browser application cannot guarantee prevention of operating-system screenshots, external camera capture, or all screen recording. Do not advertise absolute screenshot prevention.
+For stronger protection, evaluate managed Android devices and kiosk-mode deployment.
+13. Notifications
+Notifications should be triggered for:
+•	New QC assignment.
+•	QC inspection pending.
+•	QC inspection completed.
+•	Rework assigned.
+•	Rework overdue.
+•	Rework completed.
+•	Reinspection pending.
+•	Rejection issued.
+•	Final QC approved.
+•	Production clearance issued.
+Initial notification channels:
+•	In-app notifications.
+•	Email.
+Future:
+•	WhatsApp Business integration.
+•	Push notifications.
+Users should be able to view their notification history.
+14. Dashboard and Analytics
+14.1 Main Dashboard
+Display:
+•	Total production orders.
+•	Pending QC inspections.
+•	Inspections in progress.
+•	Passed inspections.
+•	Failed inspections.
+•	Open rework cases.
+•	Overdue rework cases.
+•	Rejected quantities.
+•	Orders awaiting clearance.
+14.2 QC Performance
+Metrics:
+•	First Pass Yield (FPY).
+•	Rework percentage.
+•	Rejection percentage.
+•	Defect rate.
+•	Average inspection time.
+•	Rework turnaround time.
+•	Inspector-wise performance.
+•	Product-wise defect rate.
+•	Stage-wise failure rate.
+Use quantity-based calculations with clear denominators.
+Example:
+First Pass Yield = Quantity accepted on first inspection / Quantity inspected on first inspection × 100.
+Do not count a reworked product as a first-pass acceptance.
+14.3 Reports
+Provide filters:
+•	Company.
+•	Customer.
+•	Sales order.
+•	Production order.
+•	Product SKU.
+•	Product category.
+•	QC stage.
+•	Inspector.
+•	Defect category.
+•	Status.
+•	Date range.
+Export formats:
+•	PDF.
+•	Excel.
+•	CSV.
+15. Database Architecture
+Use PostgreSQL as the primary database.
+All company-owned records must include a company_id.
+Recommended entities:
+Table	Purpose
+companies	Company information
+users	User accounts
+roles	User roles
+permissions	Access permissions
+products	Product master
+product_drawings	CAD drawing versions
+product_checklists	QC checklist templates
+customers	Customer information
+sales_orders	Sales order master
+production_orders	Production order master
+production_order_items	Product lines and quantities
+production_batches	Production batch information
+qc_stages	Configurable QC stages
+qc_inspections	Inspection master
+qc_inspection_items	Checklist responses
+qc_inspection_quantities	Accepted, rework and rejected quantities
+qc_defects	Defect records
+qc_evidence	Photographic evidence
+qc_annotations	CAD drawing markings
+rework_orders	Rework management
+rework_events	Rework history
+qc_approvals	Approval history
+notifications	Notifications
+audit_logs	System audit history
+15.1 Important Relationships
+•	One company has multiple users.
+•	One company has multiple products.
+•	One product can have multiple drawing versions.
+•	One production order can contain multiple product lines.
+•	One product line can have multiple production batches.
+•	One production batch can have multiple inspections.
+•	One inspection can have multiple defects.
+•	One inspection can have multiple photographs.
+•	One defect can generate multiple rework attempts.
+•	One inspection can have multiple approval events.
+15.2 Data Integrity
+•	Use UUID primary keys.
+•	Use foreign key constraints.
+•	Use database transactions for inspection submission.
+•	Use unique inspection reference numbers.
+•	Use company-level data isolation.
+•	Use soft deletion only for eligible master records.
+•	Never hard-delete submitted inspection evidence.
+•	Record all important state transitions.
+16. Application API Requirements
+Suggested API groups:
+Authentication
+•	POST /api/auth/login
+•	POST /api/auth/logout
+•	GET /api/auth/me
+Companies
+•	GET /api/companies
+•	POST /api/companies
+•	PATCH /api/companies/
+Products
+•	GET /api/products
+•	POST /api/products
+•	PATCH /api/products/
+•	GET /api/products//drawings
+Production Orders
+•	GET /api/production-orders
+•	POST /api/production-orders
+•	GET /api/production-orders/
+QC Inspections
+•	GET /api/qc/inspections
+•	POST /api/qc/inspections
+•	GET /api/qc/inspections/
+•	POST /api/qc/inspections//submit
+•	POST /api/qc/inspections//approve
+•	POST /api/qc/inspections//reinspect
+Evidence
+•	POST /api/qc/evidence/upload
+•	GET /api/qc/evidence//view
+Rework
+•	GET /api/rework
+•	POST /api/rework
+•	PATCH /api/rework//assign
+•	POST /api/rework//complete
+Reports
+•	GET /api/reports/qc-summary
+•	GET /api/reports/defects
+•	GET /api/reports/rework
+•	GET /api/reports/inspector-performance
+All endpoints must enforce authentication, authorization and company-level isolation.
+17. Inspection State Machine
+The system must enforce valid transitions.
+Initial workflow:
+Draft → Assigned → In Progress → Submitted → Under Review → Approved / Rework / Rejected.
+Rework workflow:
+Rework Assigned → In Progress → Completed → Awaiting Reinspection → Passed / Rework Again / Rejected.
+Production workflow:
+Awaiting Inline QC → Inline Inspection → Inline Clearance → Production In Progress → Midline QC → Production Completed → Final QC → Dispatch Clearance.
+Not every transition should be available to every role.
+The backend, not just the frontend, must enforce state transitions.
+18. UI / UX Requirements
+The application must be responsive and optimized for mobile/tablet inspection work.
+Main Navigation
+1.	Dashboard.
+2.	Companies (Super Admin only).
+3.	Products.
+4.	Customers.
+5.	Production Orders.
+6.	QC Inspections.
+7.	Inline QC.
+8.	Midline QC.
+9.	Final QC.
+10.	Rework.
+11.	Reports.
+12.	Users and Permissions.
+13.	Settings.
+QC Inspector Mobile Interface
+Inspection screen should have:
+1.	Order information.
+2.	Product information.
+3.	CAD drawing viewer.
+4.	Inspection checklist.
+5.	Defect marking.
+6.	Camera capture.
+7.	Quantity entry.
+8.	Inspection remarks.
+9.	Pass / Rework / Reject actions.
+Avoid overcrowding the screen.
+Use large buttons and a clear step-by-step inspection process.
+19. Security and Audit Requirements
+•	HTTPS throughout.
+•	Secure authentication.
+•	Role-based access control.
+•	Company-level tenant isolation.
+•	Secure private image storage.
+•	No public evidence buckets.
+•	Server-side validation.
+•	Rate limiting.
+•	Secure session management.
+•	Audit logging.
+•	Database backups.
+•	Evidence retention policy.
+•	Access logs for sensitive photographs.
+Audit logs must record:
+•	User.
+•	Company.
+•	Action.
+•	Entity.
+•	Previous value where applicable.
+•	New value where applicable.
+•	Server timestamp.
+•	Request/device information where appropriate.
+Submitted inspections must be immutable. Corrections should be made through authorized amendment records, preserving the original record and reason for amendment.
+20. Non-Functional Requirements
+Requirement	Target
+Application	Online, responsive
+Browser	Chrome, Edge, Safari
+Devices	Desktop, tablet, mobile
+Database	PostgreSQL
+API	REST
+Image storage	Private object storage
+Security	Tenant isolation
+Evidence	Timestamped and watermarked
+Performance	Target normal page response under 2 seconds
+Scalability	Multiple companies
+Backups	Automated database and evidence backups
+Availability	Target 99.5% monthly uptime
+Camera access requires HTTPS and explicit device permission.
+The application should clearly indicate pending or failed evidence uploads. Inspection submission must not succeed when mandatory evidence has not been securely received by the server.
+21. Acceptance Testing
+Before launch, the development team must demonstrate:
+1.	Super Admin can create two separate companies.
+2.	Company A cannot access Company B's records.
+3.	Company Admin can add users and assign roles.
+4.	Product master supports multiple CAD drawings and versions.
+5.	Production order supports multiple products.
+6.	Inline QC automatically generates five required sample inspections.
+7.	Inspector can open CAD drawings on mobile.
+8.	Inspector can mark a defective panel.
+9.	Inspector can capture a live photograph.
+10.	Watermark contains correct company and inspection information.
+11.	Device gallery cannot be used for mandatory evidence uploads.
+12.	A failed inspection can create a rework order.
+13.	Rework requires before-and-after photographs.
+14.	Original inspection photographs remain accessible.
+15.	Reinspection creates a new inspection record.
+16.	Partial pass/rework/rejection quantities are calculated correctly.
+17.	Production cannot bypass required QC clearance.
+18.	Final QC controls dispatch eligibility.
+19.	All critical events are recorded in audit logs.
+20.	Reports show accurate company-wise and stage-wise information.
+22. Development Milestones
+Milestone	Deliverable
+M1	Architecture, database and authentication
+M2	Multi-company and role management
+M3	Product, CAD and order management
+M4	Inline QC
+M5	Camera and evidence security
+M6	Rework and rejection
+M7	Midline QC
+M8	Final QC
+M9	Dashboard and reporting
+M10	Security testing and production launch
+Each milestone must be tested before moving to the next.
+23. Out of Scope for Initial Release
+Do not add these features during Phase 1 without approval:
+•	Raw Material QC.
+•	Component QC.
+•	Assembled White Goods QC.
+•	Inventory management.
+•	Purchase management.
+•	Accounting.
+•	ERP functionality.
+•	AI-based defect detection.
+•	Automatic CAD defect recognition.
+•	Supplier portals.
+•	Offline inspection mode.
+Keep the system focused on quality assurance.
+24. Final Product Success Criteria
+The application will be considered successful when a company can:
+1.	Register its company.
+2.	Add products and CAD drawings.
+3.	Create production orders.
+4.	Request Inline QC.
+5.	Inspect initial samples.
+6.	Approve production.
+7.	Perform Midline QC.
+8.	Manage defects and rework.
+9.	Complete Final QC.
+10.	Generate dispatch clearance.
+11.	Retrieve complete inspection history and photographic evidence.
+Final architectural principle: One common QC engine, multiple independent inspection stages, centralized evidence management and complete company-wise auditability.
+Development priority: Build a reliable inspection and evidence platform first. Add more manufacturing modules only after the core QC workflow is stable.
+

@@ -1,0 +1,75 @@
+import pg from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import * as schema from "./schema";
+
+const { Pool } = pg;
+
+const appUrl =
+  process.env.DATABASE_APP_URL ||
+  "postgresql://qa_app_user:qa_app_local_pw_2026@127.0.0.1:5433/qa_management";
+
+const adminUrl =
+  process.env.DATABASE_ADMIN_URL ||
+  "postgresql://qa_admin:qa_admin_local_pw_2026@127.0.0.1:5433/qa_management";
+
+export const appPool = new Pool({
+  connectionString: appUrl,
+  max: parseInt(process.env.DATABASE_POOL_MAX || "10", 10),
+  idleTimeoutMillis: 30000,
+});
+
+export const adminPool = new Pool({
+  connectionString: adminUrl,
+  max: 5,
+  idleTimeoutMillis: 30000,
+});
+
+export const adminDb = drizzle(adminPool, { schema });
+
+export interface TenantContext {
+  tenantId: string;
+  userId?: string;
+  isSuperAdmin?: boolean;
+}
+
+/**
+ * Execute a unit of work inside a tenant-isolated transaction.
+ * Strictly injects 'app.tenant_id' and 'app.user_id' transaction-locally using set_config(..., true).
+ * Enforces reset on connection release to ensure zero connection-pool leakage.
+ */
+export async function withTenantContext<T>(
+  context: TenantContext,
+  fn: (client: pg.PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await appPool.connect();
+  try {
+    await client.query("BEGIN;");
+
+    // Transaction-local parameters (third arg 'true' makes it transaction-local, equivalent to SET LOCAL)
+    await client.query("SELECT set_config('app.tenant_id', $1, true);", [context.tenantId]);
+    if (context.userId) {
+      await client.query("SELECT set_config('app.user_id', $1, true);", [context.userId]);
+    }
+    await client.query("SELECT set_config('app.is_super_admin', $1, true);", [
+      context.isSuperAdmin ? "true" : "false",
+    ]);
+
+    const result = await fn(client);
+
+    await client.query("COMMIT;");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK;");
+    throw error;
+  } finally {
+    // Explicit defense-in-depth: Reset context variables before returning client to the pool
+    try {
+      await client.query(
+        "SELECT set_config('app.tenant_id', '', false), set_config('app.user_id', '', false), set_config('app.is_super_admin', 'false', false);"
+      );
+    } catch {
+      // Ignore reset error on closed client
+    }
+    client.release();
+  }
+}
