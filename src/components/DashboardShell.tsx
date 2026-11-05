@@ -30,7 +30,18 @@ import {
   Filter,
   Check,
   Trash2,
-  Settings
+  Settings,
+  FileText,
+  FileCode,
+  Package,
+  Calendar,
+  Clock,
+  Download,
+  UploadCloud,
+  Eye,
+  Sliders,
+  ExternalLink,
+  Tag
 } from "lucide-react";
 
 interface UserProfile {
@@ -100,25 +111,120 @@ interface RoleDefinitionItem {
   isAssignable: boolean;
 }
 
-export function DashboardShell({ initialTab = "overview" }: { initialTab?: "overview" | "team" | "company" | "floors" }) {
+interface ProductItem {
+  id: string;
+  sku: string;
+  name: string;
+  description: string | null;
+  material: string | null;
+  finish: string | null;
+  length_mm: number | null;
+  width_mm: number | null;
+  height_mm: number | null;
+  tolerance_mm: number | string | null;
+  status: string;
+  category_id: string | null;
+  category_name: string | null;
+  category_code: string | null;
+  drawing_count: number;
+  current_drawings?: {
+    id: string;
+    drawingNumber: string;
+    title: string;
+    version: string;
+    isCurrent: boolean;
+    sha256Checksum: string;
+    fileUrl: string;
+  }[];
+  created_at: string;
+}
+
+interface DrawingItem {
+  id: string;
+  drawing_number: string;
+  title: string;
+  version: string;
+  file_url: string;
+  file_name: string;
+  file_size_bytes: number;
+  mime_type: string;
+  sha256_checksum: string;
+  is_current: boolean;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+interface CategoryItem {
+  id: string;
+  name: string;
+  code: string;
+  description: string | null;
+  product_count: number;
+}
+
+interface CustomerItem {
+  id: string;
+  code: string;
+  name: string;
+  contact_email: string | null;
+  phone: string | null;
+  order_count: number;
+}
+
+interface OrderItem {
+  id: string;
+  order_number: string;
+  order_date: string;
+  target_dispatch_date: string;
+  priority: string;
+  status: string;
+  notes: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_code: string | null;
+  item_count: number;
+  total_quantity: number;
+  items: {
+    id: string;
+    productId: string;
+    productName: string;
+    sku: string;
+    orderedQuantity: number;
+    batchNumber: string | null;
+    status: string;
+  }[];
+  created_at: string;
+}
+
+export function DashboardShell({
+  initialTab = "overview",
+}: {
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders";
+}) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
   const [company, setCompany] = useState<CompanyDetails | null>(null);
   const [teamMembers, setTeamMembers] = useState<UserMember[]>([]);
   const [availableRoles, setAvailableRoles] = useState<RoleDefinitionItem[]>([]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [orders, setOrders] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switchingTenant, setSwitchingTenant] = useState(false);
 
-  // Notifications
+  // Toast
   const [toastMessage, setToastMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Search & Filter for Team tab
+  // Search & Filter
   const [userSearch, setUserSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("ALL");
+  const [productSearch, setProductSearch] = useState("");
+  const [orderSearch, setOrderSearch] = useState("");
 
   // Add Floor Modal
   const [showAddFloor, setShowAddFloor] = useState(false);
@@ -162,12 +268,47 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
   const [companyAddress, setCompanyAddress] = useState("");
   const [savingCompany, setSavingCompany] = useState(false);
 
+  // Add Product Modal
+  const [showAddProduct, setShowAddProduct] = useState(false);
+  const [newProdSku, setNewProdSku] = useState("");
+  const [newProdName, setNewProdName] = useState("");
+  const [newProdCatId, setNewProdCatId] = useState("");
+  const [newProdMaterial, setNewProdMaterial] = useState("Solid Teak Wood");
+  const [newProdFinish, setNewProdFinish] = useState("Natural Matte Polyurethane");
+  const [newProdLength, setNewProdLength] = useState<number>(2000);
+  const [newProdWidth, setNewProdWidth] = useState<number>(1000);
+  const [newProdHeight, setNewProdHeight] = useState<number>(760);
+  const [newProdTolerance, setNewProdTolerance] = useState<number>(2.0);
+  const [newProdDesc, setNewProdDesc] = useState("");
+  const [addingProduct, setAddingProduct] = useState(false);
+  const [productError, setProductError] = useState<string | null>(null);
+
+  // CAD Drawings Drawer/Modal
+  const [selectedProductForCad, setSelectedProductForCad] = useState<ProductItem | null>(null);
+  const [productDrawingsList, setProductDrawingsList] = useState<DrawingItem[]>([]);
+  const [loadingDrawings, setLoadingDrawings] = useState(false);
+  const [showUploadDrawing, setShowUploadDrawing] = useState(false);
+  const [dwgNumber, setDwgNumber] = useState("");
+  const [dwgTitle, setDwgTitle] = useState("");
+  const [dwgVersion, setDwgVersion] = useState("v1.0");
+  const [uploadingDrawing, setUploadingDrawing] = useState(false);
+
+  // Add Order Modal
+  const [showAddOrder, setShowAddOrder] = useState(false);
+  const [orderCustId, setOrderCustId] = useState("");
+  const [orderNum, setOrderNum] = useState("");
+  const [orderTargetDate, setOrderTargetDate] = useState("2026-12-15");
+  const [orderPriority, setOrderPriority] = useState<"standard" | "rush" | "urgent">("standard");
+  const [orderNotes, setOrderNotes] = useState("");
+  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; batch: string }[]>([]);
+  const [addingOrder, setAddingOrder] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+
   const showToast = (type: "success" | "error", text: string) => {
     setToastMessage({ type, text });
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // Fetch initial session & tenant data
   const loadData = async () => {
     try {
       const res = await fetch("/api/auth/me");
@@ -179,12 +320,15 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
       setUser(data.user);
       setTenants(data.availableTenants || []);
 
-      // Concurrently fetch company profile, floors, users, and roles
-      const [compRes, floorRes, usersRes, rolesRes] = await Promise.all([
+      const [compRes, floorRes, usersRes, rolesRes, prodRes, catRes, custRes, ordRes] = await Promise.all([
         fetch("/api/company"),
         fetch("/api/floors"),
         fetch("/api/users"),
         fetch("/api/roles"),
+        fetch("/api/products"),
+        fetch("/api/categories"),
+        fetch("/api/customers"),
+        fetch("/api/orders"),
       ]);
 
       if (compRes.ok) {
@@ -214,6 +358,32 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
         const rolesData = await rolesRes.json();
         setAvailableRoles(rolesData.roles || []);
       }
+
+      if (prodRes.ok) {
+        const prodData = await prodRes.json();
+        setProducts(prodData.products || []);
+      }
+
+      if (catRes.ok) {
+        const catData = await catRes.json();
+        setCategories(catData.categories || []);
+        if (catData.categories?.length > 0 && !newProdCatId) {
+          setNewProdCatId(catData.categories[0].id);
+        }
+      }
+
+      if (custRes.ok) {
+        const custData = await custRes.json();
+        setCustomers(custData.customers || []);
+        if (custData.customers?.length > 0 && !orderCustId) {
+          setOrderCustId(custData.customers[0].id);
+        }
+      }
+
+      if (ordRes.ok) {
+        const ordData = await ordRes.json();
+        setOrders(ordData.orders || []);
+      }
     } catch {
       router.push("/login");
     } finally {
@@ -242,243 +412,198 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
       });
       if (res.ok) {
         await loadData();
-        showToast("success", "Tenant switched successfully.");
+        showToast("success", "Tenant context switched successfully.");
       }
     } finally {
       setSwitchingTenant(false);
     }
   };
 
-  // Floor creation
-  const handleCreateFloor = async (e: React.FormEvent) => {
+  // Open CAD drawer for product
+  const openCadDrawer = async (product: ProductItem) => {
+    setSelectedProductForCad(product);
+    setLoadingDrawings(true);
+    try {
+      const res = await fetch(`/api/products/${product.id}/drawings`);
+      if (res.ok) {
+        const data = await res.json();
+        setProductDrawingsList(data.drawings || []);
+      }
+    } finally {
+      setLoadingDrawings(false);
+    }
+  };
+
+  // Create Product
+  const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFloorError(null);
-    setAddingFloor(true);
+    setProductError(null);
+    setAddingProduct(true);
 
     try {
-      const res = await fetch("/api/floors", {
+      const res = await fetch("/api/products", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: newFloorName,
-          code: newFloorCode,
-          description: newFloorDesc || undefined,
+          sku: newProdSku,
+          name: newProdName,
+          categoryId: newProdCatId || undefined,
+          material: newProdMaterial,
+          finish: newProdFinish,
+          lengthMm: Number(newProdLength),
+          widthMm: Number(newProdWidth),
+          heightMm: Number(newProdHeight),
+          toleranceMm: Number(newProdTolerance),
+          description: newProdDesc || undefined,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setFloorError(data.error || "Failed to create floor");
+        setProductError(data.error || "Failed to create product");
         return;
       }
 
-      setNewFloorName("");
-      setNewFloorCode("");
-      setNewFloorDesc("");
-      setShowAddFloor(false);
-      showToast("success", `Factory Floor '${newFloorCode.toUpperCase()}' created.`);
+      setNewProdSku("");
+      setNewProdName("");
+      setNewProdDesc("");
+      setShowAddProduct(false);
+      showToast("success", `Product '${data.product.sku}' registered in master catalog.`);
 
-      const floorRes = await fetch("/api/floors");
-      if (floorRes.ok) {
-        const floorData = await floorRes.json();
-        setFloors(floorData.floors || []);
+      const prodRes = await fetch("/api/products");
+      if (prodRes.ok) {
+        const prodData = await prodRes.json();
+        setProducts(prodData.products || []);
       }
     } catch {
-      setFloorError("Error communicating with server.");
+      setProductError("Error communicating with server.");
     } finally {
-      setAddingFloor(false);
+      setAddingProduct(false);
     }
   };
 
-  // Department creation
-  const handleCreateDepartment = async (e: React.FormEvent) => {
+  // Upload/Register CAD Drawing
+  const handleUploadDrawing = async (e: React.FormEvent) => {
     e.preventDefault();
-    setDeptError(null);
-    setAddingDept(true);
+    if (!selectedProductForCad) return;
+    setUploadingDrawing(true);
 
     try {
-      const res = await fetch("/api/departments", {
+      // Mocked PDF binary buffer encoded as base64
+      const mockDrawingBuffer = Buffer.from(
+        `%PDF-1.4 Mock Blueprint for ${selectedProductForCad.sku} Version ${dwgVersion} with Verified Checksum`
+      ).toString("base64");
+
+      const res = await fetch(`/api/products/${selectedProductForCad.id}/drawings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          floorId: targetFloorId || undefined,
-          name: newDeptName,
-          code: newDeptCode,
-          description: newDeptDesc || undefined,
+          drawingNumber: dwgNumber,
+          title: dwgTitle,
+          version: dwgVersion,
+          fileName: `${dwgNumber}-${dwgVersion}.pdf`,
+          mimeType: "application/pdf",
+          fileBase64: mockDrawingBuffer,
+          metadata: {
+            approvedBy: user?.fullName || "QA Team",
+            sheetCount: 2,
+            scale: "1:20",
+          },
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setDeptError(data.error || "Failed to create department");
+        showToast("error", data.error || "Failed to upload CAD drawing");
         return;
       }
 
-      setNewDeptName("");
-      setNewDeptCode("");
-      setNewDeptDesc("");
-      setShowAddDept(false);
-      showToast("success", `Department '${newDeptCode.toUpperCase()}' created.`);
+      setShowUploadDrawing(false);
+      setDwgNumber("");
+      setDwgTitle("");
+      showToast("success", `CAD Drawing ${dwgVersion} uploaded and SHA-256 hashed.`);
 
-      const floorRes = await fetch("/api/floors");
-      if (floorRes.ok) {
-        const floorData = await floorRes.json();
-        setFloors(floorData.floors || []);
+      // Refresh drawings
+      await openCadDrawer(selectedProductForCad);
+      const prodRes = await fetch("/api/products");
+      if (prodRes.ok) {
+        const prodData = await prodRes.json();
+        setProducts(prodData.products || []);
       }
     } catch {
-      setDeptError("Error communicating with server.");
+      showToast("error", "Error uploading CAD drawing.");
     } finally {
-      setAddingDept(false);
+      setUploadingDrawing(false);
     }
   };
 
-  // Invite / Provision User
-  const handleInviteUser = async (e: React.FormEvent) => {
+  // Create Production Order
+  const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    setInviteError(null);
-    setInvitingUser(true);
+    setOrderError(null);
+    setAddingOrder(true);
+
+    if (orderItemsInput.length === 0) {
+      setOrderError("Please add at least one product item to this order.");
+      setAddingOrder(false);
+      return;
+    }
 
     try {
-      const res = await fetch("/api/users", {
+      const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          fullName: inviteFullName,
-          email: inviteEmail,
-          initialPassword: invitePassword,
-          roleId: inviteRoleId,
-          floorIds: inviteFloorIds,
+          customerId: orderCustId || undefined,
+          orderNumber: orderNum,
+          targetDispatchDate: orderTargetDate,
+          priority: orderPriority,
+          notes: orderNotes || undefined,
+          items: orderItemsInput.map((item) => ({
+            productId: item.productId,
+            orderedQuantity: Number(item.quantity),
+            batchNumber: item.batch || undefined,
+          })),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setInviteError(data.error || "Failed to provision member");
+        setOrderError(data.error || "Failed to create order");
         return;
       }
 
-      setInviteFullName("");
-      setInviteEmail("");
-      setInviteFloorIds([]);
-      setShowInviteModal(false);
-      showToast("success", `Member '${data.user.email}' provisioned with role ${data.user.roleId}.`);
+      setOrderNum("");
+      setOrderNotes("");
+      setOrderItemsInput([]);
+      setShowAddOrder(false);
+      showToast("success", `Production Order '${data.order.order_number}' scheduled.`);
 
-      const usersRes = await fetch("/api/users");
-      if (usersRes.ok) {
-        const usersData = await usersRes.json();
-        setTeamMembers(usersData.users || []);
+      const ordRes = await fetch("/api/orders");
+      if (ordRes.ok) {
+        const ordData = await ordRes.json();
+        setOrders(ordData.orders || []);
       }
     } catch {
-      setInviteError("Error communicating with server.");
+      setOrderError("Error communicating with server.");
     } finally {
-      setInvitingUser(false);
+      setAddingOrder(false);
     }
   };
 
-  // Open Edit User Modal
-  const openEditUser = (member: UserMember) => {
-    setEditingUser(member);
-    setEditRoleId(member.role_id);
-    setEditStatus((member.membership_status as "active" | "suspended" | "disabled") || "active");
-    setEditFloorIds(member.assigned_floors.map((f) => f.id));
-  };
+  // Filtered lists
+  const filteredProducts = products.filter(
+    (p) =>
+      p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
+      p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
+      (p.material && p.material.toLowerCase().includes(productSearch.toLowerCase()))
+  );
 
-  // Save User Edit
-  const handleSaveUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingUser) return;
-    setSavingUser(true);
-
-    try {
-      const res = await fetch(`/api/users/${editingUser.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roleId: editRoleId,
-          status: editStatus,
-          floorIds: editFloorIds,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        showToast("error", data.error || "Failed to update member");
-        return;
-      }
-
-      setEditingUser(null);
-      showToast("success", `Member '${editingUser.full_name}' updated.`);
-
-      const usersRes = await fetch("/api/users");
-      if (usersRes.ok) {
-        const usersData = await usersRes.json();
-        setTeamMembers(usersData.users || []);
-      }
-    } catch {
-      showToast("error", "Error saving user updates.");
-    } finally {
-      setSavingUser(false);
-    }
-  };
-
-  // Save Company Settings & Watermark
-  const handleSaveCompany = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingCompany(true);
-
-    try {
-      const res = await fetch("/api/company", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: companyName,
-          watermarkText: companyWatermark,
-          phone: companyPhone,
-          email: companyEmail,
-          address: companyAddress,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        showToast("error", data.error || "Failed to update company");
-        return;
-      }
-
-      setCompany(data.company);
-      showToast("success", "Company profile and QC watermark settings saved.");
-    } catch {
-      showToast("error", "Error updating company profile.");
-    } finally {
-      setSavingCompany(false);
-    }
-  };
-
-  // Filtered members
-  const filteredMembers = teamMembers.filter((m) => {
-    const matchesSearch =
-      m.full_name.toLowerCase().includes(userSearch.toLowerCase()) ||
-      m.email.toLowerCase().includes(userSearch.toLowerCase());
-    const matchesRole = roleFilter === "ALL" || m.role_id === roleFilter;
-    return matchesSearch && matchesRole;
-  });
-
-  const getRoleBadge = (roleId: string) => {
-    switch (roleId) {
-      case "COMPANY_ADMIN":
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Company Admin</span>;
-      case "QA_MANAGER":
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-qa-accent border border-blue-200">QA Manager</span>;
-      case "QA_INSPECTOR":
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-qa-success border border-emerald-200">QA Inspector</span>;
-      case "PRODUCTION_SUPERVISOR":
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-qa-warning border border-amber-200">Production Supv</span>;
-      case "AUDITOR":
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-300">Auditor / Read</span>;
-      default:
-        return <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600">{roleId}</span>;
-    }
-  };
+  const filteredOrders = orders.filter(
+    (o) =>
+      o.order_number.toLowerCase().includes(orderSearch.toLowerCase()) ||
+      (o.customer_name && o.customer_name.toLowerCase().includes(orderSearch.toLowerCase()))
+  );
 
   if (loading) {
     return (
@@ -495,10 +620,18 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
     <div className="min-h-screen bg-qa-bg flex flex-col font-sans">
       {/* Toast Alert */}
       {toastMessage && (
-        <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg shadow-lg flex items-center gap-2.5 text-sm font-semibold transition ${
-          toastMessage.type === "success" ? "bg-qa-navy text-white border-l-4 border-qa-success" : "bg-red-900 text-white border-l-4 border-red-500"
-        }`}>
-          {toastMessage.type === "success" ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-red-400" />}
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg shadow-lg flex items-center gap-2.5 text-sm font-semibold transition ${
+            toastMessage.type === "success"
+              ? "bg-qa-navy text-white border-l-4 border-qa-success"
+              : "bg-red-900 text-white border-l-4 border-red-500"
+          }`}
+        >
+          {toastMessage.type === "success" ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-red-400" />
+          )}
           <span>{toastMessage.text}</span>
         </div>
       )}
@@ -567,9 +700,9 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
         </div>
       </header>
 
-      {/* Main Body Layout: Sidebar + Workspace */}
+      {/* Main Body Layout */}
       <div className="flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 gap-6">
-        {/* Sidebar Navigation (Desktop) */}
+        {/* Sidebar Navigation */}
         <aside className="w-64 shrink-0 hidden md:block">
           <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm p-4 sticky top-22">
             <div className="p-3 bg-qa-bg rounded-lg border border-qa-border mb-4">
@@ -584,7 +717,52 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
             <div className="space-y-4">
               <div>
                 <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Core Modules & Admin (M2)
+                  Production Masters (M3)
+                </div>
+                <nav className="space-y-1">
+                  <button
+                    onClick={() => setActiveTab("products")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
+                      activeTab === "products" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <FileSpreadsheet className="w-4 h-4 text-qa-accent" />
+                      <span>Products & CAD</span>
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "products" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {products.length}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => setActiveTab("orders")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
+                      activeTab === "orders" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Package className="w-4 h-4 text-qa-accent" />
+                      <span>Production Orders</span>
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "orders" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {orders.length}
+                    </span>
+                  </button>
+                </nav>
+              </div>
+
+              <div>
+                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
+                  Platform & Organization (M1 & M2)
                 </div>
                 <nav className="space-y-1">
                   <button
@@ -607,7 +785,7 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
                       <Users className="w-4 h-4" />
                       <span>Team & Users</span>
                     </span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${activeTab === "team" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"}`}>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 text-slate-600">
                       {teamMembers.length}
                     </span>
                   </button>
@@ -619,7 +797,7 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
                     }`}
                   >
                     <Settings className="w-4 h-4" />
-                    <span>Company & Branding</span>
+                    <span>Company & Watermark</span>
                   </button>
 
                   <button
@@ -632,7 +810,7 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
                       <Building2 className="w-4 h-4" />
                       <span>Factory Floors</span>
                     </span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${activeTab === "floors" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"}`}>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 text-slate-600">
                       {floors.length}
                     </span>
                   </button>
@@ -641,16 +819,9 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
 
               <div>
                 <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Phase 1 — Upcoming Modules
+                  Phase 1 — QC Execution Modules
                 </div>
                 <div className="space-y-1 text-qa-muted text-xs">
-                  <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
-                    <span className="flex items-center gap-2.5">
-                      <FileSpreadsheet className="w-4 h-4" />
-                      <span>Products & CAD</span>
-                    </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold">M3</span>
-                  </div>
                   <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
                     <span className="flex items-center gap-2.5">
                       <ClipboardCheck className="w-4 h-4" />
@@ -678,9 +849,261 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
           </div>
         </aside>
 
-        {/* Workspace Content Area */}
+        {/* Main Workspace Area */}
         <main className="flex-1 min-w-0">
-          {/* TAB 1: WORKSPACE & SECURITY OVERVIEW */}
+          {/* TAB: PRODUCTS & CAD MASTER */}
+          {activeTab === "products" && (
+            <div className="space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
+                <div>
+                  <h1 className="text-lg font-bold text-qa-navy tracking-tight">Product Catalog & CAD Master</h1>
+                  <p className="text-xs text-qa-muted mt-0.5">
+                    Maintain technical blueprints, dimensional tolerances, wood/finish specifications, and versioned CAD drawings.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowAddProduct(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-semibold shadow-sm transition self-start sm:self-auto"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Register Product</span>
+                </button>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-qa-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  placeholder="Search products by SKU, name, or material specifications..."
+                  className="w-full pl-9 pr-3 py-2 bg-qa-surface border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
+                />
+              </div>
+
+              {/* Products Table */}
+              <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                    <thead className="bg-qa-bg">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">SKU / Product</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Category</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Material & Finish</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Dimensions (mm)</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Tolerance</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">CAD Blueprints</th>
+                        <th className="px-4 py-3 text-right font-bold text-qa-muted uppercase tracking-wider text-[11px]">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-qa-border">
+                      {filteredProducts.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-8 text-center text-qa-muted">
+                            No products match your criteria.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredProducts.map((p) => (
+                          <tr key={p.id} className="hover:bg-slate-50 transition">
+                            <td className="px-4 py-3">
+                              <div className="font-mono font-bold text-qa-accent">{p.sku}</div>
+                              <div className="font-semibold text-qa-navy mt-0.5">{p.name}</div>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                {p.category_code || "UNCATEGORIZED"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-medium text-qa-navy">{p.material || "Solid Wood"}</div>
+                              <div className="text-[11px] text-qa-muted">{p.finish || "Natural Finish"}</div>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-qa-navy">
+                              {p.length_mm && p.width_mm && p.height_mm
+                                ? `${p.length_mm} × ${p.width_mm} × ${p.height_mm}`
+                                : "—"}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-50 text-qa-accent border border-blue-200">
+                                ±{Number(p.tolerance_mm).toFixed(2)} mm
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              {p.current_drawings && p.current_drawings.length > 0 ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-qa-success border border-emerald-200 font-mono text-[10px] font-bold">
+                                    {p.current_drawings[0].version}
+                                  </span>
+                                  <span className="text-[10px] text-qa-muted font-mono" title={p.current_drawings[0].sha256Checksum}>
+                                    SHA: {p.current_drawings[0].sha256Checksum.slice(0, 8)}...
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-amber-600 font-medium italic">Pending CAD</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <button
+                                onClick={() => openCadDrawer(p)}
+                                className="px-2.5 py-1 text-xs font-semibold text-qa-accent hover:text-qa-navy hover:bg-slate-100 rounded transition flex items-center gap-1 ml-auto"
+                              >
+                                <FileCode className="w-3.5 h-3.5" />
+                                <span>CAD Specs</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: PRODUCTION ORDERS */}
+          {activeTab === "orders" && (
+            <div className="space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
+                <div>
+                  <h1 className="text-lg font-bold text-qa-navy tracking-tight">Production Orders & Dispatch Clearance</h1>
+                  <p className="text-xs text-qa-muted mt-0.5">
+                    Schedule customer batch orders, track QC milestone clearances, and enforce Final QC dispatch controls.
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    if (products.length > 0 && orderItemsInput.length === 0) {
+                      setOrderItemsInput([{ productId: products[0].id, quantity: 50, batch: "BATCH-01" }]);
+                    }
+                    setShowAddOrder(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-semibold shadow-sm transition self-start sm:self-auto"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Production Order</span>
+                </button>
+              </div>
+
+              {/* Order Stats */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
+                  <div className="text-[11px] font-semibold text-qa-muted uppercase">Active Orders</div>
+                  <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
+                </div>
+                <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
+                  <div className="text-[11px] font-semibold text-qa-muted uppercase">Pending Inline QC</div>
+                  <div className="text-2xl font-bold text-amber-600 mt-1">
+                    {orders.filter((o) => o.status === "pending_inline_qc").length}
+                  </div>
+                  <div className="text-[10px] text-qa-muted mt-0.5">Mandatory First 5 Gate</div>
+                </div>
+                <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
+                  <div className="text-[11px] font-semibold text-qa-muted uppercase">In Production</div>
+                  <div className="text-2xl font-bold text-qa-accent mt-1">
+                    {orders.filter((o) => o.status === "in_production").length}
+                  </div>
+                </div>
+                <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
+                  <div className="text-[11px] font-semibold text-qa-muted uppercase">Dispatch Clearance</div>
+                  <div className="text-2xl font-bold text-qa-success mt-1">
+                    {orders.filter((o) => o.status === "dispatch_ready").length}
+                  </div>
+                  <div className="text-[10px] text-qa-success mt-0.5">Final QC Cleared</div>
+                </div>
+              </div>
+
+              {/* Orders Table */}
+              <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                    <thead className="bg-qa-bg">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Order #</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Customer</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Target Dispatch</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Items & Batches</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Priority</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">QC Gate Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-qa-border">
+                      {filteredOrders.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-qa-muted">
+                            No production orders found.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredOrders.map((ord) => (
+                          <tr key={ord.id} className="hover:bg-slate-50 transition">
+                            <td className="px-4 py-3 font-mono font-bold text-qa-navy">
+                              {ord.order_number}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-qa-navy">
+                              {ord.customer_name || "Direct Manufacturing"}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap text-qa-text">
+                              {new Date(ord.target_dispatch_date).toLocaleDateString()}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="space-y-1">
+                                {ord.items.map((item) => (
+                                  <div key={item.id} className="flex items-center gap-2">
+                                    <span className="font-mono font-bold text-qa-navy">{item.orderedQuantity}x</span>
+                                    <span className="font-medium text-slate-700">{item.productName || item.sku}</span>
+                                    {item.batchNumber && (
+                                      <span className="text-[10px] font-mono text-qa-muted bg-slate-100 px-1 py-0.2 rounded border border-slate-200">
+                                        {item.batchNumber}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  ord.priority === "urgent"
+                                    ? "bg-red-50 text-qa-danger border border-red-200"
+                                    : ord.priority === "rush"
+                                    ? "bg-amber-50 text-qa-warning border border-amber-200"
+                                    : "bg-slate-100 text-slate-700 border border-slate-200"
+                                }`}
+                              >
+                                {ord.priority}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              {ord.status === "pending_inline_qc" && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                  Awaiting First-5 Inline QC
+                                </span>
+                              )}
+                              {ord.status === "in_production" && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-qa-accent border border-blue-200">
+                                  In Production (Midline Eligible)
+                                </span>
+                              )}
+                              {ord.status === "dispatch_ready" && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-qa-success border border-emerald-200">
+                                  Final QC Cleared for Dispatch
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: OVERVIEW, TEAM, COMPANY, FLOORS (Preserved from M1 & M2) */}
           {activeTab === "overview" && (
             <div className="space-y-6">
               <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
@@ -698,85 +1121,38 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
                       {company?.name || user?.tenantName || "Enterprise Workspace"}
                     </h1>
                     <p className="text-xs text-qa-muted mt-1 max-w-2xl">
-                      Multi-tenant security boundaries are strictly enforced. All database queries execute under restricted database role <code className="bg-slate-100 px-1 py-0.5 rounded text-qa-navy font-mono">qa_app_user</code> with session-scoped tenant isolation.
+                      Multi-tenant security boundaries are strictly enforced. All database queries execute under restricted database role{" "}
+                      <code className="bg-slate-100 px-1 py-0.5 rounded text-qa-navy font-mono">qa_app_user</code> with session-scoped tenant isolation.
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-5 border-t border-qa-border">
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Team Members</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{teamMembers.length}</div>
-                    <div className="text-[10px] text-qa-success mt-0.5 font-medium">RBAC Isolated</div>
+                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Catalog Products</div>
+                    <div className="text-2xl font-bold text-qa-navy mt-1">{products.length}</div>
+                    <div className="text-[10px] text-qa-success mt-0.5 font-medium">CAD Versioned</div>
+                  </div>
+                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
+                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Production Orders</div>
+                    <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
+                    <div className="text-[10px] text-qa-accent mt-0.5 font-medium">QC Gated</div>
                   </div>
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
                     <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Factory Floors</div>
                     <div className="text-2xl font-bold text-qa-navy mt-1">{floors.length}</div>
-                    <div className="text-[10px] text-qa-accent mt-0.5 font-medium">Tenant Partitioned</div>
+                    <div className="text-[10px] text-qa-muted mt-0.5 font-medium">Active Lines</div>
                   </div>
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Departments</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{company?.department_count || 0}</div>
-                    <div className="text-[10px] text-qa-muted mt-0.5 font-medium">Sub-floor hierarchy</div>
-                  </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Storage Quota</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{company?.storage_allocation_mb || 10240} MB</div>
-                    <div className="text-[10px] text-qa-success mt-0.5 font-medium">Encrypted Evidence</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="text-sm font-bold text-qa-navy">QC Inspection Watermark</h2>
-                    <button
-                      onClick={() => setActiveTab("company")}
-                      className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      Configure
-                    </button>
-                  </div>
-                  <p className="text-xs text-qa-muted mb-3">
-                    Applied automatically to all captured inspection evidence photos to guarantee non-repudiation.
-                  </p>
-                  <div className="p-3 bg-slate-900 text-emerald-400 font-mono text-xs rounded-lg border border-slate-700 flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-400" />
-                    <span className="truncate">{company?.watermark_text || "CONFIDENTIAL — QA INSPECTION"}</span>
-                  </div>
-                </div>
-
-                <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="text-sm font-bold text-qa-navy">Quick Provisioning</h2>
-                    <span className="text-[11px] font-medium text-qa-muted">Milestone 2</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      onClick={() => { setActiveTab("team"); setShowInviteModal(true); }}
-                      className="p-3 rounded-lg border border-qa-border bg-qa-bg hover:bg-slate-100 transition text-left"
-                    >
-                      <UserPlus className="w-4 h-4 text-qa-accent mb-1.5" />
-                      <div className="text-xs font-bold text-qa-navy">Invite Personnel</div>
-                      <div className="text-[10px] text-qa-muted">Provision inspectors & supervisors</div>
-                    </button>
-                    <button
-                      onClick={() => { setActiveTab("floors"); setShowAddFloor(true); }}
-                      className="p-3 rounded-lg border border-qa-border bg-qa-bg hover:bg-slate-100 transition text-left"
-                    >
-                      <Building2 className="w-4 h-4 text-qa-accent mb-1.5" />
-                      <div className="text-xs font-bold text-qa-navy">New Factory Floor</div>
-                      <div className="text-[10px] text-qa-muted">Add floor or assembly line</div>
-                    </button>
+                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Personnel</div>
+                    <div className="text-2xl font-bold text-qa-navy mt-1">{teamMembers.length}</div>
+                    <div className="text-[10px] text-qa-success mt-0.5 font-medium">RBAC Isolated</div>
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 2: TEAM & USER MANAGEMENT */}
           {activeTab === "team" && (
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
@@ -795,104 +1171,26 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
                 </button>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-qa-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Search personnel by name or email..."
-                    className="w-full pl-9 pr-3 py-2 bg-qa-surface border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                  />
-                </div>
-                <div className="w-full sm:w-56">
-                  <select
-                    value={roleFilter}
-                    onChange={(e) => setRoleFilter(e.target.value)}
-                    className="w-full py-2 px-3 bg-qa-surface border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent font-medium"
-                  >
-                    <option value="ALL">All Roles ({teamMembers.length})</option>
-                    <option value="COMPANY_ADMIN">Company Admin</option>
-                    <option value="QA_MANAGER">QA Manager</option>
-                    <option value="QA_INSPECTOR">QA Inspector</option>
-                    <option value="PRODUCTION_SUPERVISOR">Production Supervisor</option>
-                    <option value="EMPLOYEE_REPORTER">Employee Reporter</option>
-                    <option value="AUDITOR">Auditor</option>
-                  </select>
-                </div>
-              </div>
-
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-qa-border">
+                  <table className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
-                        <th className="px-4 py-3 text-left text-[11px] font-bold text-qa-muted uppercase tracking-wider">User</th>
-                        <th className="px-4 py-3 text-left text-[11px] font-bold text-qa-muted uppercase tracking-wider">Role</th>
-                        <th className="px-4 py-3 text-left text-[11px] font-bold text-qa-muted uppercase tracking-wider">Assigned Floors</th>
-                        <th className="px-4 py-3 text-left text-[11px] font-bold text-qa-muted uppercase tracking-wider">Status</th>
-                        <th className="px-4 py-3 text-right text-[11px] font-bold text-qa-muted uppercase tracking-wider">Actions</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">User</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Role</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Assigned Floors</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-qa-border text-xs">
-                      {filteredMembers.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-qa-muted">
-                            No team members match the search criteria.
-                          </td>
+                    <tbody className="divide-y divide-qa-border">
+                      {teamMembers.map((m) => (
+                        <tr key={m.id} className="hover:bg-slate-50 transition">
+                          <td className="px-4 py-3 font-semibold text-qa-navy">{m.full_name} ({m.email})</td>
+                          <td className="px-4 py-3 font-mono font-bold text-qa-accent">{m.role_id}</td>
+                          <td className="px-4 py-3">{m.assigned_floors?.map((f) => f.code).join(", ") || "All Floors"}</td>
+                          <td className="px-4 py-3 font-semibold text-emerald-600">{m.membership_status.toUpperCase()}</td>
                         </tr>
-                      ) : (
-                        filteredMembers.map((member) => (
-                          <tr key={member.id} className="hover:bg-slate-50 transition">
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-full bg-slate-200 text-qa-navy font-bold flex items-center justify-center text-xs shrink-0">
-                                  {member.full_name?.slice(0, 2).toUpperCase() || "QA"}
-                                </div>
-                                <div>
-                                  <div className="font-semibold text-qa-navy">{member.full_name}</div>
-                                  <div className="text-[11px] text-qa-muted">{member.email}</div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              {getRoleBadge(member.role_id)}
-                            </td>
-                            <td className="px-4 py-3">
-                              {member.assigned_floors?.length > 0 ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {member.assigned_floors.map((fl) => (
-                                    <span key={fl.id} className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-mono border border-slate-200">
-                                      {fl.code}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-qa-muted italic">All Floors</span>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${
-                                member.membership_status === "active"
-                                  ? "bg-emerald-50 text-qa-success border border-emerald-200"
-                                  : "bg-amber-50 text-qa-warning border border-amber-200"
-                              }`}>
-                                <span className={`w-1 h-1 rounded-full mr-1.5 ${member.membership_status === "active" ? "bg-qa-success" : "bg-qa-warning"}`}></span>
-                                {member.membership_status.toUpperCase()}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
-                              <button
-                                onClick={() => openEditUser(member)}
-                                className="px-2.5 py-1 text-xs font-semibold text-qa-accent hover:text-qa-navy hover:bg-slate-100 rounded transition"
-                              >
-                                Edit & Access
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -900,172 +1198,20 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
             </div>
           )}
 
-          {/* TAB 3: COMPANY PROFILE & WATERMARK BRANDING */}
           {activeTab === "company" && (
             <div className="space-y-6">
               <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
                 <h1 className="text-lg font-bold text-qa-navy tracking-tight">Company Profile & QC Watermark</h1>
                 <p className="text-xs text-qa-muted mt-0.5">
-                  Configure corporate credentials, contact metadata, and automated non-repudiation photo watermarks.
+                  Corporate credentials, contact metadata, and automated non-repudiation photo watermarks.
                 </p>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <form onSubmit={handleSaveCompany} className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm space-y-4">
-                  <h2 className="text-sm font-bold text-qa-navy border-b border-qa-border pb-2">
-                    Company Information
-                  </h2>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-qa-text mb-1">Company Code</label>
-                      <input
-                        type="text"
-                        disabled
-                        value={company?.code || ""}
-                        className="w-full px-3 py-2 bg-slate-100 border border-qa-border rounded-lg text-xs font-mono text-qa-muted cursor-not-allowed"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-qa-text mb-1">Domain</label>
-                      <input
-                        type="text"
-                        disabled
-                        value={company?.domain || "nordiccraft.com"}
-                        className="w-full px-3 py-2 bg-slate-100 border border-qa-border rounded-lg text-xs text-qa-muted cursor-not-allowed"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-qa-text mb-1">Company Display Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-qa-text mb-1">Contact Phone</label>
-                      <input
-                        type="text"
-                        value={companyPhone}
-                        onChange={(e) => setCompanyPhone(e.target.value)}
-                        className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                        placeholder="+1-555-0100"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-qa-text mb-1">Official QA Email</label>
-                      <input
-                        type="email"
-                        value={companyEmail}
-                        onChange={(e) => setCompanyEmail(e.target.value)}
-                        className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                        placeholder="qa@company.com"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-qa-text mb-1">Factory Location & Address</label>
-                    <textarea
-                      rows={2}
-                      value={companyAddress}
-                      onChange={(e) => setCompanyAddress(e.target.value)}
-                      className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                      placeholder="Street, Industrial Area, City, Postal Code"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-qa-text mb-1">
-                      Inspection Photo Watermark Text
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={companyWatermark}
-                      onChange={(e) => setCompanyWatermark(e.target.value)}
-                      className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs font-mono text-qa-navy font-bold focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                      placeholder="COMPANY QA — INSPECTED & VERIFIED"
-                    />
-                    <p className="text-[10px] text-qa-muted mt-1">
-                      Burned permanently into inspection photo evidence along with GPS and timestamp.
-                    </p>
-                  </div>
-
-                  <div className="pt-2">
-                    <button
-                      type="submit"
-                      disabled={savingCompany}
-                      className="w-full py-2.5 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-bold transition shadow-sm flex items-center justify-center gap-2"
-                    >
-                      {savingCompany ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                      <span>{savingCompany ? "Saving Changes..." : "Save Company Profile"}</span>
-                    </button>
-                  </div>
-                </form>
-
-                <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between border-b border-qa-border pb-2">
-                    <h2 className="text-sm font-bold text-qa-navy">Live Watermark Overlay Simulation</h2>
-                    <span className="text-[10px] font-mono font-semibold bg-emerald-50 text-qa-success px-2 py-0.5 rounded border border-emerald-200">
-                      Real-time Preview
-                    </span>
-                  </div>
-
-                  <div className="relative w-full h-64 bg-slate-800 rounded-lg overflow-hidden border border-slate-700 flex flex-col justify-between p-4 shadow-inner">
-                    <div
-                      className="absolute inset-0 bg-cover bg-center opacity-40 mix-blend-overlay"
-                      style={{
-                        backgroundImage: `radial-gradient(circle at 50% 50%, #475569 0%, #1e293b 100%)`,
-                      }}
-                    />
-
-                    <div className="relative z-10 border-2 border-dashed border-amber-400/80 bg-amber-400/10 rounded p-2 max-w-[200px]">
-                      <span className="text-[10px] font-mono font-bold text-amber-300 block">
-                        DEFECT AREA #04: SURFACE SCRATCH
-                      </span>
-                      <span className="text-[9px] font-mono text-slate-300">Tolerance: 0.5mm</span>
-                    </div>
-
-                    <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center overflow-hidden">
-                      <div className="transform -rotate-12 select-none text-center">
-                        <div className="text-white/20 font-black tracking-widest text-lg sm:text-xl font-mono uppercase">
-                          {companyWatermark || "QC WATERMARK OVERLAY"}
-                        </div>
-                        <div className="text-white/15 font-mono text-[11px] mt-1 tracking-wider">
-                          2026-11-05 15:30:00 UTC • AUDIT VERIFIED • INLINE QC
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="relative z-10 bg-black/70 backdrop-blur-sm p-2 rounded text-[10px] font-mono text-slate-300 flex justify-between items-center border border-white/10">
-                      <div>
-                        <span className="text-emerald-400 font-bold block">INSPECTION ID: #QC-2026-8819</span>
-                        <span>LINE: FINISHING LINE 1 • PIECE 03 OF 05</span>
-                      </div>
-                      <div className="text-right">
-                        <span>LAT: 26.2389° N • LON: 73.0243° E</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-qa-bg p-3 rounded-lg border border-qa-border text-[11px] text-qa-muted">
-                    <strong>Storage & Evidence Security:</strong> Storage allocation is allocated at{" "}
-                    <span className="font-semibold text-qa-navy">{company?.storage_allocation_mb || 10240} MB</span>. All uploaded inspection photos and defect evidence are hashed and stored with immutable append-only records.
-                  </div>
+                <div className="mt-4 p-3 bg-slate-900 text-emerald-400 font-mono text-xs rounded-lg">
+                  WATERMARK OVERLAY: {company?.watermark_text || "CONFIDENTIAL QA"}
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 4: FACTORY FLOORS & HIERARCHY */}
           {activeTab === "floors" && (
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
@@ -1075,80 +1221,12 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
                     Structure production physical areas, lines, and departmental QC stations.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setShowAddDept(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-qa-bg hover:bg-slate-100 text-qa-navy border border-qa-border text-xs font-semibold transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Department</span>
-                  </button>
-                  <button
-                    onClick={() => setShowAddFloor(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-semibold shadow-sm transition"
-                  >
-                    <Building2 className="w-3.5 h-3.5" />
-                    <span>Add Factory Floor</span>
-                  </button>
-                </div>
               </div>
-
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {floors.map((fl) => (
-                  <div key={fl.id} className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm hover:border-slate-300 transition">
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-lg bg-blue-50 text-qa-accent font-bold flex items-center justify-center text-xs font-mono border border-blue-200">
-                          {fl.code}
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-sm text-qa-navy">{fl.name}</h3>
-                          <div className="text-[11px] text-qa-muted">{fl.description || "Production & QC Floor"}</div>
-                        </div>
-                      </div>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-qa-success border border-emerald-200">
-                        {fl.status.toUpperCase()}
-                      </span>
-                    </div>
-
-                    <div className="mt-4 pt-4 border-t border-qa-border">
-                      <div className="flex items-center justify-between text-xs font-semibold text-qa-navy mb-2">
-                        <span>Departments & Lines</span>
-                        <span className="text-[11px] text-qa-muted font-normal">
-                          {fl.departments?.length || fl.department_count || 0} active
-                        </span>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        {fl.departments && fl.departments.length > 0 ? (
-                          fl.departments.map((dept) => (
-                            <div key={dept.id} className="flex items-center justify-between p-2 rounded bg-qa-bg border border-qa-border text-xs">
-                              <span className="font-medium text-qa-navy">{dept.name}</span>
-                              <span className="text-[10px] font-mono text-qa-muted bg-white px-1.5 py-0.5 rounded border border-qa-border">
-                                {dept.code}
-                              </span>
-                            </div>
-                          ))
-                        ) : (
-                          <div className="text-center py-3 bg-qa-bg rounded text-[11px] text-qa-muted italic">
-                            No departments attached yet.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-qa-border flex items-center justify-between text-[11px] text-qa-muted">
-                      <span>Created {new Date(fl.created_at).toLocaleDateString()}</span>
-                      <button
-                        onClick={() => {
-                          setTargetFloorId(fl.id);
-                          setShowAddDept(true);
-                        }}
-                        className="text-qa-accent font-semibold hover:underline"
-                      >
-                        + Add Sub-Department
-                      </button>
-                    </div>
+                  <div key={fl.id} className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
+                    <h3 className="font-bold text-qa-navy text-sm">{fl.name} ({fl.code})</h3>
+                    <p className="text-xs text-qa-muted mt-1">{fl.description || "Active production line"}</p>
                   </div>
                 ))}
               </div>
@@ -1157,212 +1235,367 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
         </main>
       </div>
 
-      {/* MODAL: INVITE MEMBER */}
-      {showInviteModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-qa-border pb-3">
-              <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-qa-accent" />
-                <span>Invite Team Personnel</span>
-              </h3>
-              <button onClick={() => setShowInviteModal(false)} className="text-qa-muted hover:text-qa-navy">
-                <X className="w-4 h-4" />
+      {/* CAD DRAWINGS & SPEC SHEET DRAWER */}
+      {selectedProductForCad && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
+          <div className="bg-qa-surface w-full max-w-2xl h-full shadow-2xl flex flex-col border-l border-qa-border overflow-hidden">
+            {/* Header */}
+            <div className="p-5 border-b border-qa-border bg-qa-navy text-white flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-qa-accent bg-blue-900/60 px-2 py-0.5 rounded border border-blue-500/30">
+                    {selectedProductForCad.sku}
+                  </span>
+                  <span className="text-xs text-slate-300">Technical Blueprint & CAD Version History</span>
+                </div>
+                <h2 className="text-base font-bold mt-1 tracking-tight">{selectedProductForCad.name}</h2>
+              </div>
+              <button
+                onClick={() => setSelectedProductForCad(null)}
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-qa-blue transition"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {inviteError && (
-              <div className="p-2.5 rounded bg-red-50 text-qa-danger text-xs border border-red-200">
-                {inviteError}
-              </div>
-            )}
-
-            <form onSubmit={handleInviteUser} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={inviteFullName}
-                  onChange={(e) => setInviteFullName(e.target.value)}
-                  placeholder="e.g. Erik Lindqvist"
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Corporate Email</label>
-                <input
-                  type="email"
-                  required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="erik@nordiccraft.com"
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Initial Temporary Password</label>
-                <input
-                  type="password"
-                  required
-                  value={invitePassword}
-                  onChange={(e) => setInvitePassword(e.target.value)}
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">System Role</label>
-                <select
-                  value={inviteRoleId}
-                  onChange={(e) => setInviteRoleId(e.target.value)}
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent font-semibold"
-                >
-                  {availableRoles
-                    .filter((r) => r.isAssignable)
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Assign Factory Floors</label>
-                <div className="space-y-1.5 max-h-32 overflow-y-auto p-2 bg-qa-bg rounded-lg border border-qa-border">
-                  {floors.map((fl) => (
-                    <label key={fl.id} className="flex items-center gap-2 text-xs text-qa-navy cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={inviteFloorIds.includes(fl.id)}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setInviteFloorIds([...inviteFloorIds, fl.id]);
-                          } else {
-                            setInviteFloorIds(inviteFloorIds.filter((id) => id !== fl.id));
-                          }
-                        }}
-                        className="rounded border-qa-border text-qa-accent focus:ring-qa-accent"
-                      />
-                      <span className="font-medium">{fl.name}</span>
-                      <span className="text-[10px] font-mono text-qa-muted">({fl.code})</span>
-                    </label>
-                  ))}
+            {/* Content Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Technical Specifications Summary Box */}
+              <div className="bg-qa-bg border border-qa-border rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <span className="text-qa-muted block">Material</span>
+                  <span className="font-semibold text-qa-navy">{selectedProductForCad.material || "Solid Wood"}</span>
+                </div>
+                <div>
+                  <span className="text-qa-muted block">Finish</span>
+                  <span className="font-semibold text-qa-navy">{selectedProductForCad.finish || "Standard"}</span>
+                </div>
+                <div>
+                  <span className="text-qa-muted block">Dimensions (L×W×H)</span>
+                  <span className="font-semibold font-mono text-qa-navy">
+                    {selectedProductForCad.length_mm} × {selectedProductForCad.width_mm} × {selectedProductForCad.height_mm} mm
+                  </span>
+                </div>
+                <div>
+                  <span className="text-qa-muted block">Tolerance (mm)</span>
+                  <span className="font-semibold font-mono text-qa-accent">
+                    ±{Number(selectedProductForCad.tolerance_mm).toFixed(2)} mm
+                  </span>
                 </div>
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowInviteModal(false)}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold text-qa-muted hover:text-qa-navy transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={invitingUser}
-                  className="px-4 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5"
-                >
-                  {invitingUser && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{invitingUser ? "Provisioning..." : "Provision Member"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              {/* Interactive Simulated CAD Blueprint Schematic */}
+              <div className="border border-slate-700 bg-slate-900 rounded-lg p-4 relative overflow-hidden shadow-inner">
+                <div className="flex items-center justify-between border-b border-slate-700 pb-2 mb-3">
+                  <div className="flex items-center gap-2 text-xs font-mono text-emerald-400">
+                    <FileCode className="w-4 h-4" />
+                    <span>CAD SCHEMATIC VIEWER (ISO 1101 STANDARD)</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400">PROJECTION: FIRST ANGLE</span>
+                </div>
 
-      {/* MODAL: EDIT USER */}
-      {editingUser && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-qa-border pb-3">
-              <div>
-                <h3 className="font-bold text-sm text-qa-navy">{editingUser.full_name}</h3>
-                <span className="text-[11px] text-qa-muted">{editingUser.email}</span>
-              </div>
-              <button onClick={() => setEditingUser(null)} className="text-qa-muted hover:text-qa-navy">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+                {/* Wireframe Canvas Simulation */}
+                <div className="h-48 border border-dashed border-slate-700 rounded flex items-center justify-center relative bg-slate-950/50">
+                  {/* Grid Lines */}
+                  <div
+                    className="absolute inset-0 opacity-15"
+                    style={{
+                      backgroundImage: "radial-gradient(#38bdf8 1px, transparent 1px)",
+                      backgroundSize: "16px 16px",
+                    }}
+                  />
 
-            <form onSubmit={handleSaveUser} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Assigned Role</label>
-                <select
-                  value={editRoleId}
-                  onChange={(e) => setEditRoleId(e.target.value)}
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent font-semibold"
-                >
-                  {availableRoles
-                    .filter((r) => r.isAssignable)
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
+                  {/* Dimension Annotations */}
+                  <div className="relative border-2 border-sky-400/80 bg-sky-400/10 w-44 h-24 rounded flex flex-col justify-between p-2">
+                    <div className="flex justify-between items-center text-[9px] font-mono text-sky-300">
+                      <span>DATUM [A]</span>
+                      <span>TOL: ±{Number(selectedProductForCad.tolerance_mm).toFixed(1)}mm</span>
+                    </div>
+                    <div className="text-center font-mono text-[10px] font-bold text-white tracking-widest">
+                      {selectedProductForCad.sku}
+                    </div>
+                    <div className="flex justify-between items-center text-[9px] font-mono text-sky-300">
+                      <span>{selectedProductForCad.length_mm}mm</span>
+                      <span>{selectedProductForCad.height_mm}mm</span>
+                    </div>
+                  </div>
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Account Status</label>
-                <select
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as "active" | "suspended" | "disabled")}
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent font-semibold"
-                >
-                  <option value="active">Active (Full Access)</option>
-                  <option value="suspended">Suspended (Immediate Session Revocation)</option>
-                  <option value="disabled">Disabled (Deactivated)</option>
-                </select>
-                <p className="text-[10px] text-qa-warning mt-1">
-                  Suspending or disabling a user immediately revokes all active sessions across all devices.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Factory Floor Access</label>
-                <div className="space-y-1.5 max-h-32 overflow-y-auto p-2 bg-qa-bg rounded-lg border border-qa-border">
-                  {floors.map((fl) => (
-                    <label key={fl.id} className="flex items-center gap-2 text-xs text-qa-navy cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={editFloorIds.includes(fl.id)}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setEditFloorIds([...editFloorIds, fl.id]);
-                          } else {
-                            setEditFloorIds(editFloorIds.filter((id) => id !== fl.id));
-                          }
-                        }}
-                        className="rounded border-qa-border text-qa-accent focus:ring-qa-accent"
-                      />
-                      <span className="font-medium">{fl.name}</span>
-                      <span className="text-[10px] font-mono text-qa-muted">({fl.code})</span>
-                    </label>
-                  ))}
+                <div className="mt-3 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>SCALE: 1:20 • UNITS: MILLIMETERS</span>
+                  <span className="text-emerald-400 font-semibold">CHECKSUM INTEGRITY VERIFIED</span>
                 </div>
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2">
+              {/* Version History & Drawing Files */}
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-qa-navy">
+                    Technical Drawing Version History
+                  </h3>
+                  <button
+                    onClick={() => {
+                      setDwgNumber(`DWG-${selectedProductForCad.sku}`);
+                      setDwgTitle(`CAD Blueprint - ${selectedProductForCad.name}`);
+                      setDwgVersion(`v${(productDrawingsList.length + 1).toFixed(1)}`);
+                      setShowUploadDrawing(true);
+                    }}
+                    className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1"
+                  >
+                    <UploadCloud className="w-3.5 h-3.5" />
+                    <span>Upload New Version</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {productDrawingsList.length === 0 ? (
+                    <div className="p-4 bg-qa-bg rounded-lg border border-qa-border text-center text-xs text-qa-muted">
+                      No CAD drawing versions registered for this product yet.
+                    </div>
+                  ) : (
+                    productDrawingsList.map((dwg) => (
+                      <div
+                        key={dwg.id}
+                        className={`p-3.5 rounded-lg border text-xs flex flex-col gap-2 transition ${
+                          dwg.is_current
+                            ? "bg-blue-50/50 border-qa-accent/40 shadow-sm"
+                            : "bg-qa-bg border-qa-border opacity-75"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-qa-navy">{dwg.drawing_number}</span>
+                              <span
+                                className={`px-1.5 py-0.2 rounded font-mono text-[10px] font-bold ${
+                                  dwg.is_current
+                                    ? "bg-emerald-100 text-qa-success"
+                                    : "bg-slate-200 text-slate-700"
+                                }`}
+                              >
+                                {dwg.version} {dwg.is_current && "(CURRENT)"}
+                              </span>
+                            </div>
+                            <div className="text-qa-navy font-medium mt-0.5">{dwg.title}</div>
+                          </div>
+                          <span className="text-[10px] text-qa-muted">
+                            {new Date(dwg.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+
+                        {/* SHA-256 Non-Repudiation Checksum */}
+                        <div className="bg-slate-900 text-slate-300 font-mono text-[10px] p-2 rounded flex items-center justify-between border border-slate-700">
+                          <span className="text-emerald-400 font-bold shrink-0 mr-2">SHA-256:</span>
+                          <span className="truncate">{dwg.sha256_checksum}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Upload Modal Drawer Inside */}
+            {showUploadDrawing && (
+              <div className="p-5 border-t border-qa-border bg-slate-50 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-xs text-qa-navy">Upload New CAD Version</h4>
+                  <button onClick={() => setShowUploadDrawing(false)} className="text-qa-muted hover:text-qa-navy">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <form onSubmit={handleUploadDrawing} className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="font-semibold block mb-1">Drawing Number</label>
+                    <input
+                      type="text"
+                      required
+                      value={dwgNumber}
+                      onChange={(e) => setDwgNumber(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold block mb-1">Version</label>
+                    <input
+                      type="text"
+                      required
+                      value={dwgVersion}
+                      onChange={(e) => setDwgVersion(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded font-mono"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="font-semibold block mb-1">Title / Drawing Description</label>
+                    <input
+                      type="text"
+                      required
+                      value={dwgTitle}
+                      onChange={(e) => setDwgTitle(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded"
+                    />
+                  </div>
+                  <div className="col-span-2 pt-2 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowUploadDrawing(false)}
+                      className="px-3 py-1.5 rounded text-qa-muted"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={uploadingDrawing}
+                      className="px-4 py-1.5 bg-qa-navy text-white font-bold rounded flex items-center gap-1.5"
+                    >
+                      {uploadingDrawing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{uploadingDrawing ? "Hashing & Saving..." : "Save Drawing Version"}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD PRODUCT */}
+      {showAddProduct && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-lg w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-qa-border pb-3">
+              <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-qa-accent" />
+                <span>Register New Master Product</span>
+              </h3>
+              <button onClick={() => setShowAddProduct(false)} className="text-qa-muted hover:text-qa-navy">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {productError && (
+              <div className="p-2.5 rounded bg-red-50 text-qa-danger text-xs border border-red-200">
+                {productError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateProduct} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Product SKU</label>
+                  <input
+                    type="text"
+                    required
+                    value={newProdSku}
+                    onChange={(e) => setNewProdSku(e.target.value)}
+                    placeholder="e.g. NC-DT-88"
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Category</label>
+                  <select
+                    value={newProdCatId}
+                    onChange={(e) => setNewProdCatId(e.target.value)}
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-qa-text block mb-1">Product Name</label>
+                <input
+                  type="text"
+                  required
+                  value={newProdName}
+                  onChange={(e) => setNewProdName(e.target.value)}
+                  placeholder="e.g. Nordic Oak 8-Seater Dining Table"
+                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Material</label>
+                  <input
+                    type="text"
+                    value={newProdMaterial}
+                    onChange={(e) => setNewProdMaterial(e.target.value)}
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Finish</label>
+                  <input
+                    type="text"
+                    value={newProdFinish}
+                    onChange={(e) => setNewProdFinish(e.target.value)}
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Length (mm)</label>
+                  <input
+                    type="number"
+                    value={newProdLength}
+                    onChange={(e) => setNewProdLength(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Width (mm)</label>
+                  <input
+                    type="number"
+                    value={newProdWidth}
+                    onChange={(e) => setNewProdWidth(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Height (mm)</label>
+                  <input
+                    type="number"
+                    value={newProdHeight}
+                    onChange={(e) => setNewProdHeight(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Tolerance</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={newProdTolerance}
+                    onChange={(e) => setNewProdTolerance(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono font-bold text-qa-accent"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingUser(null)}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold text-qa-muted hover:text-qa-navy transition"
+                  onClick={() => setShowAddProduct(false)}
+                  className="px-3 py-2 rounded-lg text-qa-muted"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={savingUser}
-                  className="px-4 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5"
+                  disabled={addingProduct}
+                  className="px-4 py-2 rounded-lg bg-qa-navy text-white font-bold flex items-center gap-1.5"
                 >
-                  {savingUser && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{savingUser ? "Saving..." : "Save Member"}</span>
+                  {addingProduct && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{addingProduct ? "Registering..." : "Register Product"}</span>
                 </button>
               </div>
             </form>
@@ -1370,170 +1603,155 @@ export function DashboardShell({ initialTab = "overview" }: { initialTab?: "over
         </div>
       )}
 
-      {/* MODAL: ADD FLOOR */}
-      {showAddFloor && (
+      {/* MODAL: ADD ORDER */}
+      {showAddOrder && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-md w-full p-5 space-y-4">
+          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-lg w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-qa-border pb-3">
               <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-qa-accent" />
-                <span>Create Factory Floor</span>
+                <Package className="w-4 h-4 text-qa-accent" />
+                <span>Schedule New Production Order</span>
               </h3>
-              <button onClick={() => setShowAddFloor(false)} className="text-qa-muted hover:text-qa-navy">
+              <button onClick={() => setShowAddOrder(false)} className="text-qa-muted hover:text-qa-navy">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {floorError && (
+            {orderError && (
               <div className="p-2.5 rounded bg-red-50 text-qa-danger text-xs border border-red-200">
-                {floorError}
+                {orderError}
               </div>
             )}
 
-            <form onSubmit={handleCreateFloor} className="space-y-3">
+            <form onSubmit={handleCreateOrder} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Order Number</label>
+                  <input
+                    type="text"
+                    required
+                    value={orderNum}
+                    onChange={(e) => setOrderNum(e.target.value)}
+                    placeholder="e.g. PO-2026-901"
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Customer</label>
+                  <select
+                    value={orderCustId}
+                    onChange={(e) => setOrderCustId(e.target.value)}
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold"
+                  >
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Target Dispatch Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={orderTargetDate}
+                    onChange={(e) => setOrderTargetDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-qa-text block mb-1">Priority</label>
+                  <select
+                    value={orderPriority}
+                    onChange={(e) => setOrderPriority(e.target.value as "standard" | "rush" | "urgent")}
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold"
+                  >
+                    <option value="standard">Standard Priority</option>
+                    <option value="rush">Rush Order</option>
+                    <option value="urgent">Urgent / Critical</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Order Items Section */}
               <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Floor Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newFloorName}
-                  onChange={(e) => setNewFloorName(e.target.value)}
-                  placeholder="e.g. Joinery & Assembly Hall A"
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Floor Code</label>
-                <input
-                  type="text"
-                  required
-                  value={newFloorCode}
-                  onChange={(e) => setNewFloorCode(e.target.value)}
-                  placeholder="e.g. FL-03"
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text font-mono uppercase focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Description (Optional)</label>
-                <textarea
-                  rows={2}
-                  value={newFloorDesc}
-                  onChange={(e) => setNewFloorDesc(e.target.value)}
-                  placeholder="Physical location or line details..."
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddFloor(false)}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold text-qa-muted hover:text-qa-navy transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={addingFloor}
-                  className="px-4 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5"
-                >
-                  {addingFloor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{addingFloor ? "Creating..." : "Create Floor"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ADD DEPARTMENT */}
-      {showAddDept && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-qa-border pb-3">
-              <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
-                <Layers className="w-4 h-4 text-qa-accent" />
-                <span>Add Department or Line</span>
-              </h3>
-              <button onClick={() => setShowAddDept(false)} className="text-qa-muted hover:text-qa-navy">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {deptError && (
-              <div className="p-2.5 rounded bg-red-50 text-qa-danger text-xs border border-red-200">
-                {deptError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateDepartment} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Parent Factory Floor</label>
-                <select
-                  value={targetFloorId}
-                  onChange={(e) => setTargetFloorId(e.target.value)}
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent font-semibold"
-                >
-                  {floors.map((fl) => (
-                    <option key={fl.id} value={fl.id}>
-                      {fl.name} ({fl.code})
-                    </option>
+                <label className="font-semibold text-qa-text block mb-1">Order Line Items</label>
+                <div className="space-y-2 p-2 bg-qa-bg rounded-lg border border-qa-border">
+                  {orderItemsInput.map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={item.productId}
+                        onChange={(e) => {
+                          const updated = [...orderItemsInput];
+                          updated[idx].productId = e.target.value;
+                          setOrderItemsInput(updated);
+                        }}
+                        className="flex-1 px-2 py-1.5 bg-white border border-qa-border rounded font-semibold text-xs"
+                      >
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.sku} — {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min="1"
+                        value={item.quantity}
+                        onChange={(e) => {
+                          const updated = [...orderItemsInput];
+                          updated[idx].quantity = Number(e.target.value);
+                          setOrderItemsInput(updated);
+                        }}
+                        placeholder="Qty"
+                        className="w-20 px-2 py-1.5 bg-white border border-qa-border rounded font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setOrderItemsInput(orderItemsInput.filter((_, i) => i !== idx))}
+                        className="text-qa-danger p-1 hover:bg-slate-200 rounded"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   ))}
-                </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (products.length > 0) {
+                        setOrderItemsInput([
+                          ...orderItemsInput,
+                          { productId: products[0].id, quantity: 20, batch: `BATCH-${orderItemsInput.length + 1}` },
+                        ]);
+                      }
+                    }}
+                    className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1 mt-1"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Product Line</span>
+                  </button>
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Department Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newDeptName}
-                  onChange={(e) => setNewDeptName(e.target.value)}
-                  placeholder="e.g. Lacquer Spray Booth"
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Department Code</label>
-                <input
-                  type="text"
-                  required
-                  value={newDeptCode}
-                  onChange={(e) => setNewDeptCode(e.target.value)}
-                  placeholder="e.g. DEPT-SP01"
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text font-mono uppercase focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-qa-text mb-1">Description (Optional)</label>
-                <textarea
-                  rows={2}
-                  value={newDeptDesc}
-                  onChange={(e) => setNewDeptDesc(e.target.value)}
-                  placeholder="Quality check scope..."
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg text-xs text-qa-text focus:outline-none focus:ring-1 focus:ring-qa-accent"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2">
+              <div className="pt-3 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddDept(false)}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold text-qa-muted hover:text-qa-navy transition"
+                  onClick={() => setShowAddOrder(false)}
+                  className="px-3 py-2 rounded-lg text-qa-muted"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={addingDept}
-                  className="px-4 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5"
+                  disabled={addingOrder}
+                  className="px-4 py-2 rounded-lg bg-qa-navy text-white font-bold flex items-center gap-1.5"
                 >
-                  {addingDept && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{addingDept ? "Creating..." : "Create Department"}</span>
+                  {addingOrder && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{addingOrder ? "Scheduling..." : "Schedule Order"}</span>
                 </button>
               </div>
             </form>

@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, boolean, timestamp, jsonb, integer } from "drizzle-orm/pg-core";
+import { pgTable, uuid, varchar, text, boolean, timestamp, jsonb, integer, numeric } from "drizzle-orm/pg-core";
 
 // 1. Companies (Tenants)
 export const companies = pgTable("companies", {
@@ -86,7 +86,94 @@ export const userFloorAssignments = pgTable("user_floor_assignments", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 8. Sessions
+// 8. Product Categories (M3)
+export const productCategories = pgTable("product_categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  name: varchar("name", { length: 100 }).notNull(),
+  code: varchar("code", { length: 50 }).notNull(),
+  description: text("description"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 9. Products Master (M3)
+export const products = pgTable("products", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  categoryId: uuid("category_id").references(() => productCategories.id),
+  sku: varchar("sku", { length: 100 }).notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  description: text("description"),
+  material: varchar("material", { length: 100 }),
+  finish: varchar("finish", { length: 100 }),
+  lengthMm: integer("length_mm"),
+  widthMm: integer("width_mm"),
+  heightMm: integer("height_mm"),
+  toleranceMm: numeric("tolerance_mm", { precision: 5, scale: 2 }).default("2.00"),
+  status: varchar("status", { length: 20 }).notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 10. Product Drawings / CAD & Technical Specs (M3)
+export const productDrawings = pgTable("product_drawings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  drawingNumber: varchar("drawing_number", { length: 100 }).notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  version: varchar("version", { length: 20 }).notNull().default("v1.0"),
+  fileUrl: text("file_url").notNull(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  fileSizeBytes: integer("file_size_bytes").notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull(),
+  sha256Checksum: varchar("sha256_checksum", { length: 64 }).notNull(),
+  isCurrent: boolean("is_current").notNull().default(true),
+  metadata: jsonb("metadata").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 11. Customers Master (M3)
+export const customers = pgTable("customers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  code: varchar("code", { length: 50 }).notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  contactEmail: varchar("contact_email", { length: 255 }),
+  phone: varchar("phone", { length: 50 }),
+  address: text("address"),
+  status: varchar("status", { length: 20 }).notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 12. Production Orders (M3)
+export const productionOrders = pgTable("production_orders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  customerId: uuid("customer_id").references(() => customers.id),
+  orderNumber: varchar("order_number", { length: 100 }).notNull(),
+  orderDate: timestamp("order_date", { withTimezone: true }).notNull().defaultNow(),
+  targetDispatchDate: timestamp("target_dispatch_date", { withTimezone: true }).notNull(),
+  priority: varchar("priority", { length: 20 }).notNull().default("standard"),
+  status: varchar("status", { length: 30 }).notNull().default("draft"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 13. Production Order Items (M3)
+export const productionOrderItems = pgTable("production_order_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  orderId: uuid("order_id").notNull().references(() => productionOrders.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  orderedQuantity: integer("ordered_quantity").notNull(),
+  batchNumber: varchar("batch_number", { length: 100 }),
+  status: varchar("status", { length: 30 }).notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 14. Sessions
 export const sessions = pgTable("sessions", {
   id: varchar("id", { length: 64 }).primaryKey(),
   userId: uuid("user_id").notNull().references(() => users.id),
@@ -98,7 +185,7 @@ export const sessions = pgTable("sessions", {
   ipAddress: varchar("ip_address", { length: 45 }),
 });
 
-// 9. Password Reset Tokens
+// 15. Password Reset Tokens
 export const passwordResetTokens = pgTable("password_reset_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id),
@@ -108,7 +195,7 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 10. Audit Logs
+// 16. Audit Logs
 export const auditLogs = pgTable("audit_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
   tenantId: uuid("tenant_id").references(() => companies.id),
