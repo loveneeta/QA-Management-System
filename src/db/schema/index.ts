@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, uuid, varchar, text, boolean, timestamp, jsonb, integer } from "drizzle-orm/pg-core";
 
 // 1. Companies (Tenants)
 export const companies = pgTable("companies", {
@@ -6,13 +6,19 @@ export const companies = pgTable("companies", {
   code: varchar("code", { length: 30 }).unique().notNull(),
   name: varchar("name", { length: 255 }).notNull(),
   domain: varchar("domain", { length: 255 }),
+  logoUrl: varchar("logo_url", { length: 255 }),
+  watermarkText: varchar("watermark_text", { length: 100 }),
+  address: text("address"),
+  phone: varchar("phone", { length: 50 }),
+  email: varchar("email", { length: 255 }),
+  storageAllocationMb: integer("storage_allocation_mb").notNull().default(5120),
   status: varchar("status", { length: 20 }).notNull().default("active"),
   settings: jsonb("settings").notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 2. Users
+// 2. Users Master
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: varchar("email", { length: 255 }).unique().notNull(),
@@ -28,7 +34,7 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 3. Roles
+// 3. Roles Master
 export const roles = pgTable("roles", {
   id: varchar("id", { length: 50 }).primaryKey(),
   name: varchar("name", { length: 100 }).notNull(),
@@ -66,6 +72,8 @@ export const factoryDepartments = pgTable("factory_departments", {
   floorId: uuid("floor_id").references(() => factoryFloors.id),
   name: varchar("name", { length: 100 }).notNull(),
   code: varchar("code", { length: 50 }).notNull(),
+  description: text("description"),
+  status: varchar("status", { length: 20 }).notNull().default("active"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

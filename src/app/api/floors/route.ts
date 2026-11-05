@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { recordAuditEvent } from "@/lib/audit";
+import { hasPermission } from "@/lib/auth/roles";
 
 const createFloorSchema = z.object({
   name: z.string().min(2).max(100),
@@ -30,9 +31,21 @@ export async function GET(req: NextRequest) {
     },
     async (client) => {
       const res = await client.query(
-        `SELECT id, name, code, description, status, created_at
-         FROM factory_floors
-         ORDER BY created_at DESC`
+        `SELECT ff.id, ff.name, ff.code, ff.description, ff.status, ff.created_at,
+                COUNT(DISTINCT fd.id)::int AS department_count,
+                COUNT(DISTINCT ufa.user_id)::int AS assigned_user_count,
+                COALESCE(
+                  json_agg(
+                    DISTINCT jsonb_build_object('id', fd.id, 'name', fd.name, 'code', fd.code)
+                  ) FILTER (WHERE fd.id IS NOT NULL), '[]'::jsonb
+                ) AS departments
+         FROM factory_floors ff
+         LEFT JOIN factory_departments fd ON fd.floor_id = ff.id
+         LEFT JOIN user_floor_assignments ufa ON ufa.floor_id = ff.id
+         WHERE ff.tenant_id = $1
+         GROUP BY ff.id, ff.name, ff.code, ff.description, ff.status, ff.created_at
+         ORDER BY ff.created_at DESC`,
+        [session.user.tenantId]
       );
       return res.rows;
     }
@@ -52,8 +65,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
-  // Only COMPANY_ADMIN, QA_MANAGER or PLATFORM_SUPER_ADMIN can create floors
-  if (!["COMPANY_ADMIN", "QA_MANAGER", "PLATFORM_SUPER_ADMIN"].includes(session.user.roleId)) {
+  // Permission check
+  if (!hasPermission(session.user.roleId, "company:manage_floors") && !session.user.isSuperAdmin) {
     return NextResponse.json({ error: "Forbidden: Insufficient privileges." }, { status: 403 });
   }
 
