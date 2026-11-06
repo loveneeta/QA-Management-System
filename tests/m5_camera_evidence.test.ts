@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import crypto from "crypto";
-import { adminPool, withTenantContext } from "../src/db";
+import { adminPool, appPool, withTenantContext } from "../src/db";
 import { hashPassword } from "../src/lib/auth/password";
 import { hasPermission } from "../src/lib/auth/roles";
 import { processAndSaveEvidence } from "../src/lib/evidence";

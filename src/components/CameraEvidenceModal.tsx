@@ -28,6 +28,7 @@ interface CameraEvidenceModalProps {
   pieceNumber?: number | null;
   defectId?: string | null;
   defectCode?: string | null;
+  reworkOrderId?: string | null;
   evidenceType?: "inspection_photo" | "defect_photo" | "rework_before" | "rework_after";
   onEvidenceUploaded: () => Promise<void>;
   showToast: (type: "success" | "error", text: string) => void;
@@ -47,6 +48,7 @@ export function CameraEvidenceModal({
   pieceNumber = 1,
   defectId = null,
   defectCode = null,
+  reworkOrderId = null,
   evidenceType = "inspection_photo",
   onEvidenceUploaded,
   showToast,
@@ -245,6 +247,7 @@ export function CameraEvidenceModal({
           inspectionId,
           pieceNumber,
           defectId,
+          reworkOrderId,
           evidenceType,
           originalImageBase64: capturedPreview.originalBase64,
           watermarkedImageBase64: capturedPreview.watermarkedBase64,

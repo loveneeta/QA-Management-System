@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { InlineQCModule } from "./InlineQCModule";
+import ReworkModule from "./ReworkModule";
 import {
   ShieldCheck,
   Building2,
@@ -11,6 +12,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
+  Wrench,
   FileSpreadsheet,
   Users,
   LogOut,
@@ -200,10 +202,10 @@ interface OrderItem {
 export function DashboardShell({
   initialTab = "overview",
 }: {
-  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc";
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "rework";
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "rework">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
@@ -954,6 +956,14 @@ export function DashboardShell({
               onRefreshOrders={loadData}
             />
           )}
+          {/* TAB: REWORK & REJECTIONS (MILESTONE 6) */}
+          {activeTab === "rework" && (
+            <ReworkModule
+              userRole={user?.roleId}
+              companyName={company?.name || user?.tenantName || undefined}
+            />
+          )}
+
           {/* TAB: PRODUCTS & CAD MASTER */}
           {activeTab === "products" && (
             <div className="space-y-5">

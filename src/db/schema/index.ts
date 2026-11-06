@@ -203,6 +203,9 @@ export const qcInspections = pgTable("qc_inspections", {
   acceptedQuantity: integer("accepted_quantity").notNull().default(0),
   reworkQuantity: integer("rework_quantity").notNull().default(0),
   rejectedQuantity: integer("rejected_quantity").notNull().default(0),
+  parentInspectionId: uuid("parent_inspection_id"),
+  reworkOrderId: uuid("rework_order_id"),
+  isReinspection: boolean("is_reinspection").notNull().default(false),
   notes: text("notes"),
   submittedAt: timestamp("submitted_at", { withTimezone: true }),
   approvedAt: timestamp("approved_at", { withTimezone: true }),
@@ -253,6 +256,7 @@ export const qcEvidence = pgTable("qc_evidence", {
   orderItemId: uuid("order_item_id").references(() => productionOrderItems.id),
   pieceNumber: integer("piece_number"), // 1..5 for inline, or null
   defectId: uuid("defect_id").references(() => qcDefects.id),
+  reworkOrderId: uuid("rework_order_id"),
   inspectionItemId: uuid("inspection_item_id").references(() => qcInspectionItems.id),
   evidenceType: varchar("evidence_type", { length: 50 }).notNull().default("inspection_photo"), // 'inspection_photo' | 'defect_photo' | 'rework_before' | 'rework_after'
   originalFilePath: text("original_file_path").notNull(),
@@ -304,5 +308,67 @@ export const auditLogs = pgTable("audit_logs", {
   changes: jsonb("changes"),
   ipAddress: varchar("ip_address", { length: 45 }),
   correlationId: varchar("correlation_id", { length: 100 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 22. Rework Orders (Milestone 6)
+export const reworkOrders = pgTable("rework_orders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  reworkNumber: varchar("rework_number", { length: 50 }).notNull(),
+  originalInspectionId: uuid("original_inspection_id").notNull().references(() => qcInspections.id),
+  defectId: uuid("defect_id").references(() => qcDefects.id),
+  orderId: uuid("order_id").notNull().references(() => productionOrders.id),
+  orderItemId: uuid("order_item_id").notNull().references(() => productionOrderItems.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  pieceNumber: integer("piece_number"),
+  defectCategory: varchar("defect_category", { length: 100 }).notNull(),
+  defectDescription: text("defect_description").notNull(),
+  defectLocation: varchar("defect_location", { length: 255 }),
+  affectedQuantity: integer("affected_quantity").notNull().default(1),
+  severity: varchar("severity", { length: 20 }).notNull().default("major"),
+  departmentId: uuid("department_id").references(() => factoryDepartments.id),
+  assignedToUserId: uuid("assigned_to_user_id").references(() => users.id),
+  assignedDate: timestamp("assigned_date", { withTimezone: true }),
+  targetCompletionDate: timestamp("target_completion_date", { withTimezone: true }),
+  reworkStatus: varchar("rework_status", { length: 50 }).notNull().default("open"), // open, assigned, in_progress, completed, awaiting_reinspection, reinspection_passed, reinspection_failed, rejected, closed
+  reworkNotes: text("rework_notes"),
+  reinspectionId: uuid("reinspection_id").references(() => qcInspections.id),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  completedBy: uuid("completed_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 23. Rework Events Log (Milestone 6 - Append Only)
+export const reworkEvents = pgTable("rework_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  reworkOrderId: uuid("rework_order_id").notNull().references(() => reworkOrders.id),
+  fromStatus: varchar("from_status", { length: 50 }),
+  toStatus: varchar("to_status", { length: 50 }).notNull(),
+  actorId: uuid("actor_id").notNull().references(() => users.id),
+  action: varchar("action", { length: 50 }).notNull(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 24. QC Rejections Master (Milestone 6)
+export const qcRejections = pgTable("qc_rejections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  rejectionNumber: varchar("rejection_number", { length: 50 }).notNull(),
+  inspectionId: uuid("inspection_id").notNull().references(() => qcInspections.id),
+  defectId: uuid("defect_id").references(() => qcDefects.id),
+  orderId: uuid("order_id").notNull().references(() => productionOrders.id),
+  orderItemId: uuid("order_item_id").notNull().references(() => productionOrderItems.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  quantity: integer("quantity").notNull().default(1),
+  reason: text("reason").notNull(),
+  severity: varchar("severity", { length: 20 }).notNull().default("critical"),
+  dispositionStatus: varchar("disposition_status", { length: 50 }).notNull().default("pending_disposition"), // pending_disposition, scrap, return_to_vendor, downgrade, authorized_disposition
+  dispositionNotes: text("disposition_notes"),
+  dispositionedBy: uuid("dispositioned_by").references(() => users.id),
+  dispositionedAt: timestamp("dispositioned_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

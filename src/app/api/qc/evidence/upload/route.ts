@@ -11,6 +11,7 @@ const uploadEvidenceSchema = z.object({
   pieceNumber: z.number().int().min(1).max(5).nullable().optional(),
   defectId: z.string().uuid().nullable().optional(),
   inspectionItemId: z.string().uuid().nullable().optional(),
+  reworkOrderId: z.string().uuid().nullable().optional(),
   evidenceType: z
     .enum(["inspection_photo", "defect_photo", "rework_before", "rework_after"])
     .default("inspection_photo"),

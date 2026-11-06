@@ -56,8 +56,9 @@ export async function POST(
     async (client) => {
       // 1. Fetch inspection
       const inspRes = await client.query(
-        `SELECT id, order_id, order_item_id, status, inspected_quantity,
-                accepted_quantity, rework_quantity, rejected_quantity, inspection_number
+        `SELECT id, order_id, order_item_id, product_id, department_id, status, inspected_quantity,
+                accepted_quantity, rework_quantity, rejected_quantity, inspection_number,
+                is_reinspection, rework_order_id
          FROM qc_inspections
          WHERE id = $1 AND tenant_id = $2`,
         [inspectionId, session.user.tenantId]
@@ -83,8 +84,186 @@ export async function POST(
       const approvedInsp = updatedInspRes.rows[0];
 
       let inlineCleared = false;
+      const createdReworkIds: string[] = [];
+      const createdRejectionIds: string[] = [];
 
-      // 3. FIRST-5 INLINE QC CLEARANCE GATE:
+      // 3. REINSPECTION WORKFLOW HANDLING:
+      // If this is a reinspection for a rework order:
+      if (insp.is_reinspection && insp.rework_order_id) {
+        if (decision === "approved" && insp.rejected_quantity === 0 && insp.rework_quantity === 0) {
+          // Reinspection Passed!
+          await client.query(
+            `UPDATE rework_orders
+             SET rework_status = 'reinspection_passed',
+                 updated_at = NOW()
+             WHERE id = $1 AND tenant_id = $2`,
+            [insp.rework_order_id, session.user.tenantId]
+          );
+
+          await client.query(
+            `INSERT INTO rework_events (
+              tenant_id, rework_order_id, from_status, to_status, actor_id, action, notes
+            ) VALUES ($1, $2, 'awaiting_reinspection', 'reinspection_passed', $3, 'reinspection_passed', $4)`,
+            [
+              session.user.tenantId,
+              insp.rework_order_id,
+              session.user.userId,
+              `Reinspection ${insp.inspection_number} passed: rework verified acceptable`,
+            ]
+          );
+        } else if (decision === "rejected" || insp.rejected_quantity > 0) {
+          // Reinspection Failed -> escalate to rejected
+          await client.query(
+            `UPDATE rework_orders
+             SET rework_status = 'rejected',
+                 updated_at = NOW()
+             WHERE id = $1 AND tenant_id = $2`,
+            [insp.rework_order_id, session.user.tenantId]
+          );
+
+          await client.query(
+            `INSERT INTO rework_events (
+              tenant_id, rework_order_id, from_status, to_status, actor_id, action, notes
+            ) VALUES ($1, $2, 'awaiting_reinspection', 'rejected', $3, 'reinspection_rejected', $4)`,
+            [
+              session.user.tenantId,
+              insp.rework_order_id,
+              session.user.userId,
+              `Reinspection ${insp.inspection_number} rejected: unit unrecoverable`,
+            ]
+          );
+        } else {
+          // Reinspection Failed -> Rework again
+          await client.query(
+            `UPDATE rework_orders
+             SET rework_status = 'reinspection_failed',
+                 updated_at = NOW()
+             WHERE id = $1 AND tenant_id = $2`,
+            [insp.rework_order_id, session.user.tenantId]
+          );
+
+          await client.query(
+            `INSERT INTO rework_events (
+              tenant_id, rework_order_id, from_status, to_status, actor_id, action, notes
+            ) VALUES ($1, $2, 'awaiting_reinspection', 'reinspection_failed', $3, 'reinspection_failed', $4)`,
+            [
+              session.user.tenantId,
+              insp.rework_order_id,
+              session.user.userId,
+              `Reinspection ${insp.inspection_number} failed: additional rework needed`,
+            ]
+          );
+        }
+      }
+
+      // 4. AUTOMATED REWORK & REJECTION ORDER GENERATION:
+      // If decision is rework_required or rejected, automatically generate dedicated records
+      // for any unhandled defects
+      const defectRes = await client.query(
+        `SELECT id, defect_code, defect_category, severity, description, action_recommended, piece_number
+         FROM qc_defects
+         WHERE inspection_id = $1 AND tenant_id = $2`,
+        [inspectionId, session.user.tenantId]
+      );
+
+      const year = new Date().getFullYear();
+
+      for (const defect of defectRes.rows) {
+        if (defect.action_recommended === "rework" || decision === "rework_required") {
+          // Check if rework order already exists for this defect
+          const existRes = await client.query(
+            `SELECT id FROM rework_orders WHERE defect_id = $1 AND tenant_id = $2`,
+            [defect.id, session.user.tenantId]
+          );
+
+          if (existRes.rows.length === 0) {
+            const countRes = await client.query(
+              `SELECT COUNT(*)::int as count FROM rework_orders WHERE tenant_id = $1 AND rework_number LIKE $2`,
+              [session.user.tenantId, `RW-${year}-%`]
+            );
+            const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+            const rwNumber = `RW-${year}-${seq}`;
+
+            const rwInsert = await client.query(
+              `INSERT INTO rework_orders (
+                tenant_id, rework_number, original_inspection_id, defect_id,
+                order_id, order_item_id, product_id, piece_number,
+                defect_category, defect_description, affected_quantity, severity,
+                department_id, rework_status, rework_notes
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12, 'open', $13)
+              RETURNING id`,
+              [
+                session.user.tenantId,
+                rwNumber,
+                inspectionId,
+                defect.id,
+                insp.order_id,
+                insp.order_item_id,
+                insp.product_id,
+                defect.piece_number,
+                defect.defect_category,
+                defect.description,
+                defect.severity,
+                insp.department_id || null,
+                `Auto-generated from inspection ${insp.inspection_number} approval (${decision})`,
+              ]
+            );
+
+            const newRwId = rwInsert.rows[0].id;
+            createdReworkIds.push(newRwId);
+
+            await client.query(
+              `INSERT INTO rework_events (
+                tenant_id, rework_order_id, from_status, to_status, actor_id, action, notes
+              ) VALUES ($1, $2, NULL, 'open', $3, 'created', $4)`,
+              [
+                session.user.tenantId,
+                newRwId,
+                session.user.userId,
+                `Auto-created upon QC approval (${decision})`,
+              ]
+            );
+          }
+        } else if (defect.action_recommended === "scrap_reject" || decision === "rejected") {
+          const existRej = await client.query(
+            `SELECT id FROM qc_rejections WHERE defect_id = $1 AND tenant_id = $2`,
+            [defect.id, session.user.tenantId]
+          );
+
+          if (existRej.rows.length === 0) {
+            const countRej = await client.query(
+              `SELECT COUNT(*)::int as count FROM qc_rejections WHERE tenant_id = $1 AND rejection_number LIKE $2`,
+              [session.user.tenantId, `REJ-${year}-%`]
+            );
+            const seq = (countRej.rows[0].count + 1).toString().padStart(4, "0");
+            const rejNumber = `REJ-${year}-${seq}`;
+
+            const rejInsert = await client.query(
+              `INSERT INTO qc_rejections (
+                tenant_id, rejection_number, inspection_id, defect_id,
+                order_id, order_item_id, product_id,
+                quantity, reason, severity, disposition_status
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9, 'pending_disposition')
+              RETURNING id`,
+              [
+                session.user.tenantId,
+                rejNumber,
+                inspectionId,
+                defect.id,
+                insp.order_id,
+                insp.order_item_id,
+                insp.product_id,
+                defect.description || "Scrap/rejection recommended",
+                defect.severity || "critical",
+              ]
+            );
+
+            createdRejectionIds.push(rejInsert.rows[0].id);
+          }
+        }
+      }
+
+      // 5. FIRST-5 INLINE QC CLEARANCE GATE:
       // If decision is approved and all 5 pieces passed (accepted_quantity == 5),
       // advance the order item to 'in_production' (Inline clearance granted!)
       if (decision === "approved" && insp.accepted_quantity === insp.inspected_quantity) {
@@ -111,6 +290,8 @@ export async function POST(
         inlineCleared,
         orderId: insp.order_id,
         orderItemId: insp.order_item_id,
+        createdReworkIds,
+        createdRejectionIds,
       };
     }
   );
