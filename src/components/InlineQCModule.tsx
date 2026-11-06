@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { CameraEvidenceModal } from "./CameraEvidenceModal";
+import { EvidenceViewerModal, EvidenceItem } from "./EvidenceViewerModal";
 import {
+  Camera,
   ClipboardCheck,
   CheckCircle2,
   AlertTriangle,
@@ -178,6 +181,26 @@ export function InlineQCModule({
   const [rejectedQty, setRejectedQty] = useState<number>(0);
   const [savingProtocol, setSavingProtocol] = useState(false);
 
+  // Evidence State (M5)
+  const [evidenceList, setEvidenceList] = useState<EvidenceItem[]>([]);
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [cameraPieceNumber, setCameraPieceNumber] = useState<number>(1);
+  const [cameraDefectId, setCameraDefectId] = useState<string | null>(null);
+  const [cameraDefectCode, setCameraDefectCode] = useState<string | null>(null);
+  const [viewingEvidence, setViewingEvidence] = useState<EvidenceItem | null>(null);
+
+  const fetchEvidence = async (inspId: string) => {
+    try {
+      const res = await fetch(`/api/qc/evidence?inspectionId=${inspId}`);
+      if (res.ok) {
+        const data = await res.json();
+        setEvidenceList(data.evidence || []);
+      }
+    } catch {
+      console.error("Failed to load evidence");
+    }
+  };
+
   // Pin Defect Sub-Modal
   const [showAddDefect, setShowAddDefect] = useState(false);
   const [defectCode, setDefectCode] = useState("SURF-01");
@@ -299,6 +322,7 @@ export function InlineQCModule({
       setReworkQty(insp.rework_quantity ?? 0);
       setRejectedQty(insp.rejected_quantity ?? 0);
       setActivePiece(1);
+      await fetchEvidence(insp.id);
     } catch {
       showToast("error", "Failed to retrieve inspection details");
     } finally {
@@ -1058,6 +1082,64 @@ export function InlineQCModule({
                       );
                     })}
                 </div>
+
+                {/* PHOTOGRAPHIC EVIDENCE (M5 CAMERA ENGINE) */}
+                <div className="pt-4 border-t border-qa-border space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Camera className="w-4 h-4 text-qa-accent" />
+                      <span className="font-bold text-xs text-qa-navy uppercase tracking-wider">
+                        Photographic Evidence — Piece #{activePiece}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCameraPieceNumber(activePiece);
+                        setCameraDefectId(null);
+                        setCameraDefectCode(null);
+                        setShowCameraModal(true);
+                      }}
+                      className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 font-bold text-[11px] flex items-center gap-1.5 transition"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Take Photo (Live Camera)</span>
+                    </button>
+                  </div>
+
+                  {evidenceList.filter((ev) => ev.piece_number === activePiece).length === 0 ? (
+                    <div className="p-3 bg-qa-bg rounded-lg border border-dashed border-qa-border text-center text-qa-muted text-[11px]">
+                      No photographic evidence captured yet for Piece #{activePiece}.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {evidenceList
+                        .filter((ev) => ev.piece_number === activePiece)
+                        .map((ev) => (
+                          <div
+                            key={ev.id}
+                            onClick={() => setViewingEvidence(ev)}
+                            className="group relative bg-slate-900 border border-slate-700 rounded-lg overflow-hidden cursor-pointer shadow hover:border-qa-accent transition"
+                          >
+                            <img
+                              src={`/api/qc/evidence/${ev.id}/view?variant=watermarked`}
+                              alt="Evidence thumbnail"
+                              className="w-full h-24 object-cover group-hover:scale-105 transition"
+                              onContextMenu={(e) => e.preventDefault()}
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-1.5 text-white">
+                              <span className="text-[9px] font-mono font-bold text-emerald-400 truncate">
+                                SHA: {ev.sha256_original.slice(0, 10)}...
+                              </span>
+                              <span className="text-[8px] text-slate-300">
+                                {new Date(ev.server_received_at).toLocaleTimeString()}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Right Column: Interactive CAD Defect Pinning (5 Cols) */}
@@ -1352,6 +1434,41 @@ export function InlineQCModule({
             </div>
           </div>
         </div>
+      )}
+
+      {/* CAMERA EVIDENCE CAPTURE MODAL (M5) */}
+      {showCameraModal && activeInspection && (
+        <CameraEvidenceModal
+          isOpen={showCameraModal}
+          onClose={() => setShowCameraModal(false)}
+          inspectionId={activeInspection.id}
+          orderNumber={activeInspection.order_number}
+          sku={activeInspection.sku}
+          productName={activeInspection.product_name}
+          companyName={user?.tenantName || "NOBLE ART & CRAFT HOUSE"}
+          companyWatermark="CONFIDENTIAL QA"
+          inspectionNumber={activeInspection.inspection_number}
+          inspectorName={user?.fullName || "Assigned Inspector"}
+          pieceNumber={cameraPieceNumber}
+          defectId={cameraDefectId}
+          defectCode={cameraDefectCode}
+          evidenceType={cameraDefectId ? "defect_photo" : "inspection_photo"}
+          onEvidenceUploaded={async () => {
+            if (activeInspection) {
+              await fetchEvidence(activeInspection.id);
+            }
+          }}
+          showToast={showToast}
+        />
+      )}
+
+      {/* EVIDENCE SECURITY VIEWER MODAL (M5) */}
+      {viewingEvidence && (
+        <EvidenceViewerModal
+          evidence={viewingEvidence}
+          onClose={() => setViewingEvidence(null)}
+          canViewOriginal={user?.roleId === "QA_MANAGER" || user?.isSuperAdmin}
+        />
       )}
 
       {/* MODAL: QA MANAGER APPROVAL & CLEARANCE GATE */}

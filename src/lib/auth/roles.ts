@@ -43,6 +43,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "cad:manage",
       "cad:read",
       "audit:read_tenant",
+      "evidence:capture",
     ],
   },
   QA_MANAGER: {
@@ -63,6 +64,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "rework:manage",
       "reports:view_all",
       "audit:read_tenant",
+      "evidence:capture",
     ],
   },
   QA_INSPECTOR: {

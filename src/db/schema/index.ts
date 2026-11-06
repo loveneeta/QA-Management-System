@@ -244,7 +244,33 @@ export const qcDefects = pgTable("qc_defects", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 18. Sessions
+// 18. QC Evidence (M5 Camera & Evidence Security)
+export const qcEvidence = pgTable("qc_evidence", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  inspectionId: uuid("inspection_id").notNull().references(() => qcInspections.id),
+  orderId: uuid("order_id").references(() => productionOrders.id),
+  orderItemId: uuid("order_item_id").references(() => productionOrderItems.id),
+  pieceNumber: integer("piece_number"), // 1..5 for inline, or null
+  defectId: uuid("defect_id").references(() => qcDefects.id),
+  inspectionItemId: uuid("inspection_item_id").references(() => qcInspectionItems.id),
+  evidenceType: varchar("evidence_type", { length: 50 }).notNull().default("inspection_photo"), // 'inspection_photo' | 'defect_photo' | 'rework_before' | 'rework_after'
+  originalFilePath: text("original_file_path").notNull(),
+  watermarkedFilePath: text("watermarked_file_path").notNull(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  fileSizeBytes: integer("file_size_bytes").notNull(),
+  mimeType: varchar("mime_type", { length: 100 }).notNull().default("image/jpeg"),
+  sha256Original: varchar("sha256_original", { length: 64 }).notNull(),
+  sha256Watermarked: varchar("sha256_watermarked", { length: 64 }).notNull(),
+  deviceCapturedAt: timestamp("device_captured_at", { withTimezone: true }).notNull(),
+  serverReceivedAt: timestamp("server_received_at", { withTimezone: true }).notNull().defaultNow(),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  watermarkTextBurned: text("watermark_text_burned").notNull(),
+  metadata: jsonb("metadata").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 19. Sessions
 export const sessions = pgTable("sessions", {
   id: varchar("id", { length: 64 }).primaryKey(),
   userId: uuid("user_id").notNull().references(() => users.id),
@@ -256,7 +282,7 @@ export const sessions = pgTable("sessions", {
   ipAddress: varchar("ip_address", { length: 45 }),
 });
 
-// 19. Password Reset Tokens
+// 20. Password Reset Tokens
 export const passwordResetTokens = pgTable("password_reset_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id),
@@ -266,7 +292,7 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 20. Audit Logs
+// 21. Audit Logs
 export const auditLogs = pgTable("audit_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
   tenantId: uuid("tenant_id").references(() => companies.id),

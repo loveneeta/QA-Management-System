@@ -34,5 +34,5 @@ yarn-error.log*
 next-env.d.ts
 
 # Storage & Uploads
-/storage/private/*
-!/storage/private/.gitkeep
+/storage/*
+!/storage/.gitkeep
