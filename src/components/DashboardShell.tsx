@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { InlineQCModule } from "./InlineQCModule";
 import {
   ShieldCheck,
   Building2,
@@ -199,10 +200,10 @@ interface OrderItem {
 export function DashboardShell({
   initialTab = "overview",
 }: {
-  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders";
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc";
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
@@ -700,6 +701,85 @@ export function DashboardShell({
         </div>
       </header>
 
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="md:hidden bg-qa-navy text-white border-b border-slate-700 px-4 py-3 space-y-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Navigation</div>
+          <button
+            onClick={() => { setActiveTab("inline_qc"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "inline_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <ClipboardCheck className="w-4 h-4 text-qa-accent" />
+              <span>Inline QC (First-5)</span>
+            </span>
+            <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-mono font-bold">M4</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Products & CAD</span>
+            </span>
+            <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded">{products.length}</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("orders"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "orders" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Package className="w-4 h-4" />
+              <span>Production Orders</span>
+            </span>
+            <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded">{orders.length}</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("overview"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "overview" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>Workspace & Security</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("team"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "team" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Team & Users</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("company"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "company" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+            <span>Company & Watermark</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("floors"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "floors" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            <span>Factory Floors</span>
+          </button>
+        </div>
+      )}
+
       {/* Main Body Layout */}
       <div className="flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 gap-6">
         {/* Sidebar Navigation */}
@@ -822,13 +902,26 @@ export function DashboardShell({
                   Phase 1 — QC Execution Modules
                 </div>
                 <div className="space-y-1 text-qa-muted text-xs">
-                  <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
+                  <button
+                    onClick={() => setActiveTab("inline_qc")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
+                      activeTab === "inline_qc"
+                        ? "bg-qa-navy text-white shadow-sm"
+                        : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
                     <span className="flex items-center gap-2.5">
-                      <ClipboardCheck className="w-4 h-4" />
-                      <span>Inline QC (First 5)</span>
+                      <ClipboardCheck className="w-4 h-4 text-qa-accent" />
+                      <span>Inline QC (First-5)</span>
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-qa-accent font-semibold">M4</span>
-                  </div>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "inline_qc" ? "bg-qa-accent text-white" : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      Active
+                    </span>
+                  </button>
                   <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
                     <span className="flex items-center gap-2.5">
                       <RotateCcw className="w-4 h-4" />
@@ -851,6 +944,16 @@ export function DashboardShell({
 
         {/* Main Workspace Area */}
         <main className="flex-1 min-w-0">
+          {/* TAB: INLINE QC (FIRST-5 PIECES PROTOCOL) */}
+          {activeTab === "inline_qc" && (
+            <InlineQCModule
+              user={user}
+              orders={orders}
+              floors={floors}
+              showToast={showToast}
+              onRefreshOrders={loadData}
+            />
+          )}
           {/* TAB: PRODUCTS & CAD MASTER */}
           {activeTab === "products" && (
             <div className="space-y-5">

@@ -173,7 +173,78 @@ export const productionOrderItems = pgTable("production_order_items", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 14. Sessions
+// 14. QC Checklists Master (M4)
+export const qcChecklists = pgTable("qc_checklists", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  categoryId: uuid("category_id").references(() => productCategories.id),
+  productId: uuid("product_id").references(() => products.id),
+  stage: varchar("stage", { length: 30 }).notNull().default("inline"),
+  title: varchar("title", { length: 255 }).notNull(),
+  items: jsonb("items").notNull().default([]), // array of { id, name, type: checklist | measurement, nominalMm?, toleranceMm? }
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 15. QC Inspections Master (M4 - Inline QC First 5 Engine)
+export const qcInspections = pgTable("qc_inspections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  stage: varchar("stage", { length: 30 }).notNull().default("inline"),
+  orderId: uuid("order_id").notNull().references(() => productionOrders.id),
+  orderItemId: uuid("order_item_id").notNull().references(() => productionOrderItems.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  drawingId: uuid("drawing_id").references(() => productDrawings.id),
+  inspectorId: uuid("inspector_id").notNull().references(() => users.id),
+  floorId: uuid("floor_id").references(() => factoryFloors.id),
+  departmentId: uuid("department_id").references(() => factoryDepartments.id),
+  inspectionNumber: varchar("inspection_number", { length: 100 }).notNull(),
+  status: varchar("status", { length: 30 }).notNull().default("draft"),
+  inspectedQuantity: integer("inspected_quantity").notNull().default(5),
+  acceptedQuantity: integer("accepted_quantity").notNull().default(0),
+  reworkQuantity: integer("rework_quantity").notNull().default(0),
+  rejectedQuantity: integer("rejected_quantity").notNull().default(0),
+  notes: text("notes"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  approvedBy: uuid("approved_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 16. QC Inspection Checklist & Measurement Items (M4)
+export const qcInspectionItems = pgTable("qc_inspection_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  inspectionId: uuid("inspection_id").notNull().references(() => qcInspections.id),
+  pieceNumber: integer("piece_number").notNull().default(1),
+  itemName: varchar("item_name", { length: 255 }).notNull(),
+  itemType: varchar("item_type", { length: 50 }).notNull().default("checklist"),
+  result: varchar("20").notNull().default("pass"), // 'pass' | 'fail' | 'na'
+  measuredValue: numeric("measured_value", { precision: 8, scale: 2 }),
+  nominalValue: numeric("nominal_value", { precision: 8, scale: 2 }),
+  toleranceMm: numeric("tolerance_mm", { precision: 5, scale: 2 }),
+  unit: varchar("unit", { length: 20 }).default("mm"),
+  remarks: text("remarks"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 17. QC Defects & CAD Annotations (M4)
+export const qcDefects = pgTable("qc_defects", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  inspectionId: uuid("inspection_id").notNull().references(() => qcInspections.id),
+  pieceNumber: integer("piece_number").notNull().default(1),
+  defectCode: varchar("defect_code", { length: 50 }).notNull(),
+  defectCategory: varchar("defect_category", { length: 100 }).notNull(),
+  severity: varchar("severity", { length: 20 }).notNull().default("minor"), // 'minor' | 'major' | 'critical'
+  description: text("description").notNull(),
+  actionRecommended: varchar("action_recommended", { length: 30 }).notNull().default("rework"), // 'rework' | 'scrap_reject' | 'concession'
+  cadX: numeric("cad_x", { precision: 6, scale: 2 }),
+  cadY: numeric("cad_y", { precision: 6, scale: 2 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 18. Sessions
 export const sessions = pgTable("sessions", {
   id: varchar("id", { length: 64 }).primaryKey(),
   userId: uuid("user_id").notNull().references(() => users.id),
@@ -185,7 +256,7 @@ export const sessions = pgTable("sessions", {
   ipAddress: varchar("ip_address", { length: 45 }),
 });
 
-// 15. Password Reset Tokens
+// 19. Password Reset Tokens
 export const passwordResetTokens = pgTable("password_reset_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id),
@@ -195,7 +266,7 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// 16. Audit Logs
+// 20. Audit Logs
 export const auditLogs = pgTable("audit_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
   tenantId: uuid("tenant_id").references(() => companies.id),
