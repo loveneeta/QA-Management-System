@@ -49,6 +49,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "rework:recommend",
       "rejection:manage",
       "rejection:disposition",
+      "qc:manage_sampling",
+      "qc:manage_polishing",
     ],
   },
   QA_MANAGER: {
@@ -71,6 +73,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "rework:recommend",
       "rejection:manage",
       "rejection:disposition",
+      "qc:manage_sampling",
+      "qc:manage_polishing",
       "reports:view_all",
       "audit:read_tenant",
       "evidence:capture",

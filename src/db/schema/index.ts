@@ -206,6 +206,11 @@ export const qcInspections = pgTable("qc_inspections", {
   parentInspectionId: uuid("parent_inspection_id"),
   reworkOrderId: uuid("rework_order_id"),
   isReinspection: boolean("is_reinspection").notNull().default(false),
+  samplingRuleType: varchar("sampling_rule_type", { length: 30 }),
+  samplingRuleId: uuid("sampling_rule_id"),
+  samplingReason: text("sampling_reason"),
+  productionProgressPct: integer("production_progress_pct"),
+  polishingSequenceId: uuid("polishing_sequence_id"),
   notes: text("notes"),
   submittedAt: timestamp("submitted_at", { withTimezone: true }),
   approvedAt: timestamp("approved_at", { withTimezone: true }),
@@ -371,4 +376,37 @@ export const qcRejections = pgTable("qc_rejections", {
   dispositionedBy: uuid("dispositioned_by").references(() => users.id),
   dispositionedAt: timestamp("dispositioned_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 25. QC Sampling Rules (Milestone 7 - Configurable Sampling)
+export const qcSamplingRules = pgTable("qc_sampling_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  stage: varchar("stage", { length: 30 }).notNull().default("midline"), // 'midline' | 'final'
+  name: varchar("name", { length: 100 }).notNull(),
+  ruleType: varchar("rule_type", { length: 30 }).notNull(), // 'fixed_quantity' | 'percentage' | 'batch' | 'milestone' | 'manual'
+  fixedQuantity: integer("fixed_quantity"),
+  percentage: numeric("percentage", { precision: 5, scale: 2 }),
+  batchSampleSize: integer("batch_sample_size"),
+  milestonePercentage: integer("milestone_percentage"),
+  isDefault: boolean("is_default").notNull().default(false),
+  description: text("description"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 26. QC Polishing Sequences (Milestone 7 - Configurable Polishing Sequence)
+export const qcPolishingSequences = pgTable("qc_polishing_sequences", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  productId: uuid("product_id").references(() => products.id),
+  stepNumber: integer("step_number").notNull(),
+  stepName: varchar("step_name", { length: 100 }).notNull(),
+  processType: varchar("process_type", { length: 50 }).notNull().default("polishing"), // 'sanding' | 'staining' | 'sealing' | 'coating' | 'polishing' | 'buffing'
+  gritOrMaterial: varchar("grit_or_material", { length: 100 }),
+  cureTimeHours: numeric("cure_time_hours", { precision: 4, scale: 1 }),
+  inspectionCriteria: text("inspection_criteria").notNull(),
+  isMandatory: boolean("is_mandatory").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

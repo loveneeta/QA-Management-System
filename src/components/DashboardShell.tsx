@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { InlineQCModule } from "./InlineQCModule";
+import { MidlineQCModule } from "./MidlineQCModule";
 import ReworkModule from "./ReworkModule";
 import {
   ShieldCheck,
@@ -202,10 +203,10 @@ interface OrderItem {
 export function DashboardShell({
   initialTab = "overview",
 }: {
-  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "rework";
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework";
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "rework">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
@@ -720,6 +721,30 @@ export function DashboardShell({
             <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-mono font-bold">M4</span>
           </button>
           <button
+            onClick={() => { setActiveTab("midline_qc"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "midline_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <ClipboardCheck className="w-4 h-4 text-qa-accent" />
+              <span>Midline QC (Sampling)</span>
+            </span>
+            <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded font-mono font-bold">M7</span>
+          </button>
+          <button
+            onClick={() => { setActiveTab("rework"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "rework" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <RotateCcw className="w-4 h-4 text-qa-accent" />
+              <span>Rework & Rejections</span>
+            </span>
+            <span className="text-[10px] bg-orange-500/20 text-orange-300 px-1.5 py-0.5 rounded font-mono font-bold">M6</span>
+          </button>
+          <button
             onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
               activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
@@ -924,13 +949,46 @@ export function DashboardShell({
                       Active
                     </span>
                   </button>
-                  <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
+                  <button
+                    onClick={() => setActiveTab("midline_qc")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
+                      activeTab === "midline_qc"
+                        ? "bg-qa-navy text-white shadow-sm"
+                        : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
                     <span className="flex items-center gap-2.5">
-                      <RotateCcw className="w-4 h-4" />
-                      <span>Rework Orders</span>
+                      <ClipboardCheck className="w-4 h-4 text-qa-accent" />
+                      <span>Midline QC (Sampling)</span>
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-qa-accent font-semibold">M6</span>
-                  </div>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "midline_qc" ? "bg-qa-accent text-white" : "bg-blue-100 text-blue-800"
+                      }`}
+                    >
+                      Active
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("rework")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
+                      activeTab === "rework"
+                        ? "bg-qa-navy text-white shadow-sm"
+                        : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <RotateCcw className="w-4 h-4 text-qa-accent" />
+                      <span>Rework & Rejections</span>
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "rework" ? "bg-qa-accent text-white" : "bg-orange-100 text-orange-800"
+                      }`}
+                    >
+                      Active
+                    </span>
+                  </button>
                   <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
                     <span className="flex items-center gap-2.5">
                       <CheckCircle2 className="w-4 h-4" />
@@ -949,6 +1007,16 @@ export function DashboardShell({
           {/* TAB: INLINE QC (FIRST-5 PIECES PROTOCOL) */}
           {activeTab === "inline_qc" && (
             <InlineQCModule
+              user={user}
+              orders={orders}
+              floors={floors}
+              showToast={showToast}
+              onRefreshOrders={loadData}
+            />
+          )}
+          {/* TAB: MIDLINE QC (CONFIGURABLE SAMPLING - MILESTONE 7) */}
+          {activeTab === "midline_qc" && (
+            <MidlineQCModule
               user={user}
               orders={orders}
               floors={floors}

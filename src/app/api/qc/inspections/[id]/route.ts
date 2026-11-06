@@ -13,7 +13,7 @@ const updateInspectionItemSchema = z.object({
 });
 
 const defectInputSchema = z.object({
-  pieceNumber: z.number().int().min(1).max(5),
+  pieceNumber: z.number().int().min(1).max(10000),
   defectCode: z.string().min(2).max(50),
   defectCategory: z.string().min(2).max(100),
   severity: z.enum(["minor", "major", "critical"]).default("minor"),
@@ -26,9 +26,9 @@ const defectInputSchema = z.object({
 const updateInspectionSchema = z.object({
   items: z.array(updateInspectionItemSchema).optional(),
   defects: z.array(defectInputSchema).optional(),
-  acceptedQuantity: z.number().int().min(0).max(5).optional(),
-  reworkQuantity: z.number().int().min(0).max(5).optional(),
-  rejectedQuantity: z.number().int().min(0).max(5).optional(),
+  acceptedQuantity: z.number().int().min(0).max(10000).optional(),
+  reworkQuantity: z.number().int().min(0).max(10000).optional(),
+  rejectedQuantity: z.number().int().min(0).max(10000).optional(),
   notes: z.string().optional(),
   submit: z.boolean().default(false),
 });
