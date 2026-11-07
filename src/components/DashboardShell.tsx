@@ -6,6 +6,8 @@ import { InlineQCModule } from "./InlineQCModule";
 import { MidlineQCModule } from "./MidlineQCModule";
 import ReworkModule from "./ReworkModule";
 import { FinalQCModule } from "./FinalQCModule";
+import { ReportingModule } from "./ReportingModule";
+import { BarChart3 } from "lucide-react";
 import { Truck } from "lucide-react";
 import {
   ShieldCheck,
@@ -205,10 +207,10 @@ interface OrderItem {
 export function DashboardShell({
   initialTab = "overview",
 }: {
-  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc";
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports";
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
@@ -759,6 +761,18 @@ export function DashboardShell({
             <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">M8</span>
           </button>
           <button
+            onClick={() => { setActiveTab("reports"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "reports" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-qa-accent" />
+              <span>Reports & Analytics</span>
+            </span>
+            <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded font-mono font-bold">M9</span>
+          </button>
+          <button
             onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
               activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
@@ -1023,6 +1037,26 @@ export function DashboardShell({
                       Active
                     </span>
                   </button>
+                  <button
+                    onClick={() => setActiveTab("reports")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
+                      activeTab === "reports"
+                        ? "bg-qa-navy text-white shadow-sm"
+                        : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <BarChart3 className="w-4 h-4 text-qa-accent" />
+                      <span>Reports & Analytics</span>
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "reports" ? "bg-qa-accent text-white" : "bg-blue-100 text-blue-800"
+                      }`}
+                    >
+                      Active
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1067,6 +1101,16 @@ export function DashboardShell({
               floors={floors}
               showToast={showToast}
               onRefreshOrders={loadData}
+            />
+          )}
+
+          {/* TAB: QUALITY REPORTS & ANALYTICS (MILESTONE 9) */}
+          {activeTab === "reports" && (
+            <ReportingModule
+              user={user}
+              showToast={showToast}
+              companyName={company?.name || user?.tenantName || undefined}
+              watermarkText={company?.watermark_text || undefined}
             />
           )}
 
