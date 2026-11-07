@@ -56,7 +56,7 @@ export async function POST(
     async (client) => {
       // 1. Fetch inspection
       const inspRes = await client.query(
-        `SELECT id, order_id, order_item_id, product_id, department_id, status, inspected_quantity,
+        `SELECT id, stage, order_id, order_item_id, product_id, department_id, status, inspected_quantity,
                 accepted_quantity, rework_quantity, rejected_quantity, inspection_number,
                 is_reinspection, rework_order_id
          FROM qc_inspections
@@ -263,10 +263,12 @@ export async function POST(
         }
       }
 
-      // 5. FIRST-5 INLINE QC CLEARANCE GATE:
+      // 5. STAGE-SPECIFIC CLEARANCE GATES:
+      let dispatchClearanceId: string | null = null;
+      let finalQcCleared = false;
       // If decision is approved and all 5 pieces passed (accepted_quantity == 5),
       // advance the order item to 'in_production' (Inline clearance granted!)
-      if (decision === "approved" && insp.accepted_quantity === insp.inspected_quantity) {
+      if (insp.stage === "inline" && decision === "approved" && insp.accepted_quantity === insp.inspected_quantity) {
         await client.query(
           `UPDATE production_order_items
            SET status = 'in_production'
@@ -283,11 +285,76 @@ export async function POST(
         );
 
         inlineCleared = true;
+      } else if (insp.stage === "final") {
+        // FINAL QC DISPATCH CLEARANCE GATE (PRD 8.4):
+        // Only accepted pieces receive dispatch clearance. Rework and rejection remain blocked.
+        if (decision === "approved" && insp.accepted_quantity > 0) {
+          const year = new Date().getFullYear();
+          const dspCount = await client.query(
+            `SELECT COUNT(*)::int as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
+            [session.user.tenantId, `DSP-${year}-%`]
+          );
+          const seq = (dspCount.rows[0].count + 1).toString().padStart(4, "0");
+          const clearanceNumber = `DSP-${year}-${seq}`;
+
+          const dspInsert = await client.query(
+            `INSERT INTO qc_dispatch_clearances (
+               tenant_id, clearance_number, inspection_id, order_id, order_item_id, product_id,
+               approved_by, cleared_quantity, status, packaging_verified, labeling_verified,
+               customer_requirements_verified, notes
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, 'eligible', true, true,
+               true, $9
+             ) RETURNING id`,
+            [
+              session.user.tenantId,
+              clearanceNumber,
+              inspectionId,
+              insp.order_id,
+              insp.order_item_id,
+              insp.product_id,
+              session.user.userId,
+              insp.accepted_quantity,
+              notes || `Generated upon Final QC approval (${insp.inspection_number})`,
+            ]
+          );
+          dispatchClearanceId = dspInsert.rows[0].id;
+
+          // Update final_qc_cleared_quantity on production order item
+          await client.query(
+            `UPDATE production_order_items
+             SET final_qc_cleared_quantity = final_qc_cleared_quantity + $1
+             WHERE id = $2 AND tenant_id = $3`,
+            [insp.accepted_quantity, insp.order_item_id, session.user.tenantId]
+          );
+
+          // Check if all items in the order have cleared Final QC
+          const orderCheck = await client.query(
+            `SELECT COUNT(*)::int as uncleared_count
+             FROM production_order_items
+             WHERE order_id = $1 AND tenant_id = $2 AND final_qc_cleared_quantity < ordered_quantity`,
+            [insp.order_id, session.user.tenantId]
+          );
+
+          if (orderCheck.rows[0].uncleared_count === 0) {
+            await client.query(
+              `UPDATE production_orders
+               SET status = 'ready_for_dispatch', updated_at = NOW()
+               WHERE id = $1 AND tenant_id = $2`,
+              [insp.order_id, session.user.tenantId]
+            );
+          }
+
+          finalQcCleared = true;
+        }
       }
 
       return {
         inspection: approvedInsp,
         inlineCleared,
+        finalQcCleared,
+        dispatchClearanceId,
         orderId: insp.order_id,
         orderItemId: insp.order_item_id,
         createdReworkIds,

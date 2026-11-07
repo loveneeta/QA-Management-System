@@ -410,3 +410,41 @@ export const qcPolishingSequences = pgTable("qc_polishing_sequences", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+
+// 27. QC Dispatch Clearances (Milestone 8 - Final QC & Dispatch Gates)
+export const qcDispatchClearances = pgTable("qc_dispatch_clearances", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  clearanceNumber: varchar("clearance_number", { length: 50 }).notNull(),
+  inspectionId: uuid("inspection_id").notNull().references(() => qcInspections.id),
+  orderId: uuid("order_id").notNull().references(() => productionOrders.id),
+  orderItemId: uuid("order_item_id").notNull().references(() => productionOrderItems.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  approvedBy: uuid("approved_by").notNull().references(() => users.id),
+  clearedQuantity: integer("cleared_quantity").notNull(),
+  dispatchedQuantity: integer("dispatched_quantity").notNull().default(0),
+  status: varchar("status", { length: 50 }).notNull().default("eligible"), // eligible, partially_dispatched, dispatched, revoked
+  packagingVerified: boolean("packaging_verified").notNull().default(false),
+  labelingVerified: boolean("labeling_verified").notNull().default(false),
+  customerRequirementsVerified: boolean("customer_requirements_verified").notNull().default(false),
+  notes: text("notes"),
+  clearedAt: timestamp("cleared_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 28. QC Dispatch Shipments (Milestone 8 - Quantity-based Dispatch Log)
+export const qcDispatchShipments = pgTable("qc_dispatch_shipments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => companies.id),
+  clearanceId: uuid("clearance_id").notNull().references(() => qcDispatchClearances.id),
+  shipmentNumber: varchar("shipment_number", { length: 50 }).notNull(),
+  waybillOrTracking: varchar("waybill_or_tracking", { length: 100 }),
+  carrierName: varchar("carrier_name", { length: 100 }),
+  quantityShipped: integer("quantity_shipped").notNull(),
+  destinationAddress: text("destination_address"),
+  dispatchedBy: uuid("dispatched_by").notNull().references(() => users.id),
+  dispatchedAt: timestamp("dispatched_at", { withTimezone: true }).notNull().defaultNow(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

@@ -16,7 +16,8 @@
     "test:m5": "tsx tests/m5_camera_evidence.test.ts",
     "test:m6": "tsx tests/m6_rework.test.ts",
     "test:m7": "tsx tests/m7_midline_qc.test.ts",
-    "test": "tsx tests/m1_security.test.ts && tsx tests/m2_company_user.test.ts && tsx tests/m3_products_orders_cad.test.ts && tsx tests/m4_inline_qc.test.ts && tsx tests/m5_camera_evidence.test.ts && tsx tests/m6_rework.test.ts && tsx tests/m7_midline_qc.test.ts"
+    "test:m8": "tsx tests/m8_final_qc_dispatch.test.ts",
+    "test": "tsx tests/m1_security.test.ts && tsx tests/m2_company_user.test.ts && tsx tests/m3_products_orders_cad.test.ts && tsx tests/m4_inline_qc.test.ts && tsx tests/m5_camera_evidence.test.ts && tsx tests/m6_rework.test.ts && tsx tests/m7_midline_qc.test.ts && tsx tests/m8_final_qc_dispatch.test.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "2.2.2",

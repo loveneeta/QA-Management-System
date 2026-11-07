@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { InlineQCModule } from "./InlineQCModule";
 import { MidlineQCModule } from "./MidlineQCModule";
 import ReworkModule from "./ReworkModule";
+import { FinalQCModule } from "./FinalQCModule";
+import { Truck } from "lucide-react";
 import {
   ShieldCheck,
   Building2,
@@ -203,10 +205,10 @@ interface OrderItem {
 export function DashboardShell({
   initialTab = "overview",
 }: {
-  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework";
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc";
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
@@ -745,6 +747,18 @@ export function DashboardShell({
             <span className="text-[10px] bg-orange-500/20 text-orange-300 px-1.5 py-0.5 rounded font-mono font-bold">M6</span>
           </button>
           <button
+            onClick={() => { setActiveTab("final_qc"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "final_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Truck className="w-4 h-4 text-qa-accent" />
+              <span>Final QC & Dispatch</span>
+            </span>
+            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">M8</span>
+          </button>
+          <button
             onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
               activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
@@ -989,13 +1003,26 @@ export function DashboardShell({
                       Active
                     </span>
                   </button>
-                  <div className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-qa-bg transition cursor-not-allowed">
+                  <button
+                    onClick={() => setActiveTab("final_qc")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
+                      activeTab === "final_qc"
+                        ? "bg-qa-navy text-white shadow-sm"
+                        : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
                     <span className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-4 h-4" />
+                      <Truck className="w-4 h-4 text-qa-accent" />
                       <span>Final QC & Dispatch</span>
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-qa-accent font-semibold">M8</span>
-                  </div>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "final_qc" ? "bg-qa-accent text-white" : "bg-purple-100 text-purple-800"
+                      }`}
+                    >
+                      Active
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1029,6 +1056,17 @@ export function DashboardShell({
             <ReworkModule
               userRole={user?.roleId}
               companyName={company?.name || user?.tenantName || undefined}
+            />
+          )}
+
+          {/* TAB: FINAL QC & DISPATCH CLEARANCE (MILESTONE 8) */}
+          {activeTab === "final_qc" && (
+            <FinalQCModule
+              user={user}
+              orders={orders}
+              floors={floors}
+              showToast={showToast}
+              onRefreshOrders={loadData}
             />
           )}
 

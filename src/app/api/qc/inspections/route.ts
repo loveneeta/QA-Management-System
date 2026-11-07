@@ -221,6 +221,29 @@ export async function POST(req: NextRequest) {
           } else {
             effectiveQty = 10; // default midline sample
           }
+        } else if (stage === "final") {
+          // Final QC (PRD 8.2 & 8.3)
+          if (inputQty) {
+            effectiveQty = inputQty;
+          } else if (samplingRuleId) {
+            const ruleRes = await client.query(
+              `SELECT * FROM qc_sampling_rules WHERE id = $1 AND tenant_id = $2`,
+              [samplingRuleId, session.user.tenantId]
+            );
+            if (ruleRes.rows.length > 0) {
+              const rule = ruleRes.rows[0];
+              ruleType = rule.rule_type;
+              if (rule.rule_type === "fixed_quantity" && rule.fixed_quantity) {
+                effectiveQty = rule.fixed_quantity;
+              } else if (rule.rule_type === "percentage" && rule.percentage) {
+                effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * Number(rule.percentage)) / 100));
+              } else if (rule.rule_type === "batch" && rule.batch_sample_size) {
+                effectiveQty = rule.batch_sample_size;
+              }
+            }
+          } else {
+            effectiveQty = itemData.ordered_quantity || 10;
+          }
         }
 
         // 4. Generate unique inspection number
@@ -347,6 +370,15 @@ export async function POST(req: NextRequest) {
         }
 
         // 8. Generate inspection checklist line items for Piece 1 through Piece N
+        if (stage === "final") {
+          itemsToInsert.push(
+            { id: "chk-stability", name: "Structural Stability & Weight-bearing Test", type: "checklist" },
+            { id: "chk-cleanliness", name: "Cleanliness & Protective Wiping", type: "checklist" },
+            { id: "chk-packaging", name: "Packaging Quality & Corner Foam Protection", type: "checklist" },
+            { id: "chk-labeling", name: "Carton Barcode Labeling & Product Identification", type: "checklist" },
+            { id: "chk-customer", name: "Customer-Specific Quality Requirements", type: "checklist" }
+          );
+        }
         for (let piece = 1; piece <= effectiveQty; piece++) {
           for (const item of itemsToInsert) {
             await client.query(

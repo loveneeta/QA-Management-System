@@ -51,6 +51,9 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "rejection:disposition",
       "qc:manage_sampling",
       "qc:manage_polishing",
+      "dispatch:clear",
+      "dispatch:ship",
+      "dispatch:read",
     ],
   },
   QA_MANAGER: {
@@ -75,6 +78,9 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "rejection:disposition",
       "qc:manage_sampling",
       "qc:manage_polishing",
+      "dispatch:clear",
+      "dispatch:ship",
+      "dispatch:read",
       "reports:view_all",
       "audit:read_tenant",
       "evidence:capture",
@@ -93,7 +99,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "cad:read",
       "evidence:capture",
       "rework:recommend",
-    "rejection:recommend",
+      "rejection:recommend",
+      "dispatch:read",
     ],
   },
   PRODUCTION_SUPERVISOR: {
@@ -108,6 +115,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "orders:manage",
       "orders:read",
       "cad:read",
+      "dispatch:ship",
+      "dispatch:read",
     ],
   },
   EMPLOYEE_REPORTER: {
@@ -130,6 +139,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "products:read",
       "orders:read",
       "cad:read",
+      "dispatch:read",
     ],
   },
   INTEGRATION_SERVICE: {
@@ -142,6 +152,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "products:read",
       "orders:read",
       "orders:manage",
+      "dispatch:read",
     ],
   },
 };
