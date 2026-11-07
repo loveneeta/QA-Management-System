@@ -7,6 +7,8 @@ import { MidlineQCModule } from "./MidlineQCModule";
 import ReworkModule from "./ReworkModule";
 import { FinalQCModule } from "./FinalQCModule";
 import { ReportingModule } from "./ReportingModule";
+import { LaunchCenterModule } from "./LaunchCenterModule";
+import { Rocket } from "lucide-react";
 import { BarChart3 } from "lucide-react";
 import { Truck } from "lucide-react";
 import {
@@ -207,10 +209,10 @@ interface OrderItem {
 export function DashboardShell({
   initialTab = "overview",
 }: {
-  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports";
+  initialTab?: "overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports" | "launch";
 }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports">(initialTab);
+  const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports" | "launch">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [floors, setFloors] = useState<FloorItem[]>([]);
@@ -773,6 +775,18 @@ export function DashboardShell({
             <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded font-mono font-bold">M9</span>
           </button>
           <button
+            onClick={() => { setActiveTab("launch"); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+              activeTab === "launch" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Rocket className="w-4 h-4 text-emerald-400" />
+              <span>Production Launch</span>
+            </span>
+            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">M10</span>
+          </button>
+          <button
             onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
               activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
@@ -1057,6 +1071,26 @@ export function DashboardShell({
                       Active
                     </span>
                   </button>
+                  <button
+                    onClick={() => setActiveTab("launch")}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
+                      activeTab === "launch"
+                        ? "bg-qa-navy text-white shadow-sm"
+                        : "text-qa-text hover:bg-qa-bg"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Rocket className="w-4 h-4 text-emerald-500" />
+                      <span>Production Launch</span>
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                        activeTab === "launch" ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      M10
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1111,6 +1145,14 @@ export function DashboardShell({
               showToast={showToast}
               companyName={company?.name || user?.tenantName || undefined}
               watermarkText={company?.watermark_text || undefined}
+            />
+          )}
+
+          {/* TAB: PRODUCTION LAUNCH & SECURITY (MILESTONE 10) */}
+          {activeTab === "launch" && (
+            <LaunchCenterModule
+              tenantName={company?.name || user?.tenantName || "Noble Crafts Ltd"}
+              userRole={user?.roleId || "QA_MANAGER"}
             />
           )}
 

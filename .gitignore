@@ -36,3 +36,7 @@ next-env.d.ts
 # Storage & Uploads
 /storage/*
 !/storage/.gitkeep
+
+# Database Backups & Drills
+/backups/*
+!/backups/.gitkeep
