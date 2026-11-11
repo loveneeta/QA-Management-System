@@ -1,0 +1,35 @@
+{
+  "success": true,
+  "dumpSizeBytes": 1854034,
+  "dumpDurationMs": 157,
+  "restoreDurationMs": 409,
+  "tempDbName": "qa_restore_drill_1794400069341_534",
+  "tablesVerified": [
+    "companies",
+    "users",
+    "roles",
+    "tenant_memberships",
+    "factory_floors",
+    "factory_departments",
+    "product_categories",
+    "products",
+    "production_orders",
+    "production_order_items",
+    "qc_checklists",
+    "qc_inspections",
+    "qc_defects",
+    "rework_orders",
+    "qc_rejections",
+    "qc_dispatch_clearances",
+    "audit_logs"
+  ],
+  "triggersVerified": [
+    "trg_prevent_audit_log_mutation"
+  ],
+  "tableCountsMatched": true,
+  "rlsPoliciesVerified": true,
+  "triggerEnforced": true,
+  "representativeQueryPassed": true,
+  "details": "Genuine backup and restore drill succeeded. Dump generated in 157ms (1854034 bytes) and restored to isolated database qa_restore_drill_1794400069341_534 in 409ms. 17/17 core table counts matched live database, RLS policies verified active, and WORM audit immutability trigger verified functional.",
+  "executedAt": "2026-11-11T12:27:50.552Z"
+}
