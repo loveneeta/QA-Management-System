@@ -4,14 +4,13 @@ import { appPool } from "@/db";
 export async function GET() {
   const start = Date.now();
   try {
-    const res = await appPool.query("SELECT 1 as alive, current_database() as db, version() as pg_version;");
+    await appPool.query("SELECT 1;");
     const latencyMs = Date.now() - start;
 
     return NextResponse.json({
       status: "ready",
       database: {
         status: "connected",
-        database: res.rows[0].db,
         latencyMs,
         pool: {
           total: appPool.totalCount,
@@ -21,13 +20,13 @@ export async function GET() {
       },
       timestamp: new Date().toISOString(),
     });
-  } catch (error: any) {
+  } catch {
     return NextResponse.json(
       {
         status: "unready",
         database: {
           status: "disconnected",
-          error: error.message,
+          error: "Database connectivity check failed",
         },
         timestamp: new Date().toISOString(),
       },

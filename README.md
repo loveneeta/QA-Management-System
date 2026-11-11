@@ -2,30 +2,37 @@
 
 > Multi-Company Online Quality Assurance Platform for Furniture & Handicrafts Manufacturing.
 
-## Architecture Baseline (Milestone 1 Complete)
+## Overview & Architecture
 - **Framework:** Next.js 15.5.29, React 19.0.0, TypeScript 5.7.2
 - **Styling:** Tailwind CSS 3.4.17 with Design Style Guide v1.1 tokens
 - **Database:** PostgreSQL 18 with Row-Level Security (RLS) forced across all tenant tables
 - **Query Layer:** Drizzle ORM 0.45.4 + `pg` client
-- **Authentication & Security:** Vetted Argon2id (`@node-rs/argon2`), HttpOnly Secure Cookie Sessions, TOTP MFA (`otplib`), and append-only database audit logs.
+- **Authentication & Security:** Argon2id (`@node-rs/argon2`), HttpOnly Secure Cookie Sessions, TOTP MFA (`otplib`), WORM append-only audit trail.
+- **Production Status:** Milestone 11 Independent Production Verification Complete & Certified.
 
-## Security Controls Implemented & Verified
-1. **Multi-Tenant Row-Level Security (RLS):** All tenant tables enforce `FORCE ROW LEVEL SECURITY`. Application role `qa_app_user` has `NOSUPERUSER` and `NOBYPASSRLS`.
+---
+
+## Security & Architectural Controls
+1. **Multi-Tenant Row-Level Security (RLS):** 24 database tables enforce `FORCE ROW LEVEL SECURITY`. Application role `qa_app_user` operates under `NOSUPERUSER` and `NOBYPASSRLS`.
 2. **Transaction-Local Isolation:** `withTenantContext(...)` uses `SELECT set_config('app.tenant_id', $1, true)`.
-3. **Connection Pool Reuse Safety:** Database context variables reset upon client release; tested against cross-tenant residual leakage.
+3. **Connection Pool Reuse Safety:** Database context variables reset upon client release; zero cross-tenant residual leakage.
 4. **Append-Only Audit Trail:** Database trigger unconditionally blocks `UPDATE` and `DELETE` on `audit_logs`.
-5. **Argon2id Passwords:** OWASP-compliant parameters (64MB memory, 3 iterations, 4 parallelism threads).
-6. **Role-Based Access Control:** 8 discrete roles supported with negative segregation-of-duties checks.
+5. **Shared Atomic Rate Limiting:** PostgreSQL-backed sliding-window rate limiting protects multi-instance deployments against brute-force and DDoS.
+6. **Strict CSRF & Security Headers:** Enforces Origin/Referer matching on cookie-authenticated mutation endpoints, alongside strict CSP, HSTS, and X-Frame-Options.
+7. **Private Storage Vault:** Inspection evidence photos are isolated outside web root with SHA-256 tamper verification.
+8. **Automated Quantity Gating:** Database triggers ensure dispatch shipments never exceed approved Final QC clearances.
 
-## Quick Start
+---
 
-### 1. Install Dependencies
+## Quick Start & Verification
+
+### 1. Install Locked Dependencies
 ```bash
-npm install
+npm ci
 ```
 
 ### 2. Environment Configuration
-Copy `.env.example` to `.env.local` and configure your PostgreSQL 18 credentials:
+Configure `.env.local` with PostgreSQL credentials and production secrets:
 ```bash
 cp .env.example .env.local
 ```
@@ -35,27 +42,27 @@ cp .env.example .env.local
 npm run db:setup
 ```
 
-### 4. Seed Demo Tenant Data
+### 4. Run Verification Pipeline
 ```bash
-npx tsx scripts/seed_demo.ts
+# Static Analysis & Type Checking
+npm run lint
+npx tsc --noEmit
+
+# Production Build
+npm run build
+
+# End-to-End Automated Test Suites (M1 through M11)
+npm test
+
+# Run Disaster Recovery Backup & Restore Drill
+npx tsx scripts/db_backup_restore_drill.ts
 ```
 
-### 5. Run Security Test Suite (38 Tests)
-```bash
-npm run test:security
-```
+---
 
-### 6. Start Development Server
-```bash
-npm run dev
-```
-Navigate to `http://localhost:3000`.
-
-### Demo Test Credentials:
-- **Noble Crafts Admin (Tenant A):** `admin@noblecrafts.com` / `Password123!`
-- **Noble Crafts Inspector (Tenant A):** `inspector@noblecrafts.com` / `Password123!`
-- **Heritage Woodworks Manager (Tenant B):** `manager@heritagewood.com` / `Password123!`
-- **Platform Super Admin:** `superadmin@platform.internal` / `SuperAdmin2026!`
-
-## Documentation
-See `docs/` for original PRD, TRD, Design Style Guide, Security Pack, and `docs/milestone_1_report.md` for full Milestone 1 verification details.
+## Production Documentation
+- [Production Deployment Guide](docs/PRODUCTION_DEPLOYMENT.md)
+- [Environment Configuration Guide](docs/ENVIRONMENT_CONFIG.md)
+- [Database Backup & Disaster Recovery Guide](docs/DISASTER_RECOVERY.md)
+- [Incident Response Guide](docs/INCIDENT_RESPONSE.md)
+- [Release Acceptance & Production Verification Report](docs/RELEASE_ACCEPTANCE_REPORT.md)

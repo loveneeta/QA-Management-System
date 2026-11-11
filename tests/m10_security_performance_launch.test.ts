@@ -722,8 +722,28 @@ async function runM10Tests() {
     try {
       await cleanupClient.query("BEGIN;");
       await cleanupClient.query("SELECT set_config('app.is_super_admin', 'true', true);");
-      await cleanupClient.query("DELETE FROM companies WHERE id IN ($1, $2);", [tenantAId, tenantBId]);
+      if (tenantAId && tenantBId) {
+        await cleanupClient.query("DELETE FROM qc_dispatch_shipments WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_dispatch_clearances WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_rejections WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM rework_events WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM rework_orders WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_evidence WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_defects WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_inspection_items WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_inspections WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM qc_checklists WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM production_order_items WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM production_orders WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM product_drawings WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM products WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM product_categories WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM tenant_memberships WHERE tenant_id IN ($1, $2);", [tenantAId, tenantBId]);
+        await cleanupClient.query("DELETE FROM companies WHERE id IN ($1, $2);", [tenantAId, tenantBId]);
+      }
       await cleanupClient.query("COMMIT;");
+    } catch {
+      await cleanupClient.query("ROLLBACK;");
     } finally {
       cleanupClient.release();
     }

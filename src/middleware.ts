@@ -3,7 +3,9 @@ import type { NextRequest } from "next/server";
 import { rateLimiter, RATE_LIMIT_TIERS, getTierForPath } from "./lib/security/rateLimiter";
 import { SECURITY_HEADERS } from "./lib/security/headers";
 
-export function middleware(request: NextRequest) {
+export const runtime = "nodejs";
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Skip static assets and internal next routes
@@ -15,7 +17,7 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Handle API Rate Limiting
+  // Handle API Rate Limiting & CSRF Protection
   if (pathname.startsWith("/api")) {
     // Health and readiness endpoints are exempted from tight rate limiting for k8s/monitoring probes
     if (pathname === "/api/health" || pathname === "/api/ready") {
@@ -26,13 +28,58 @@ export function middleware(request: NextRequest) {
       return response;
     }
 
+    // CSRF Protection on cookie-authenticated mutation endpoints
+    const method = request.method.toUpperCase();
+    const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+    const hasSessionCookie = request.cookies.has("qa_session");
+
+    if (isMutation && hasSessionCookie) {
+      const origin = request.headers.get("origin");
+      const referer = request.headers.get("referer");
+      const host = request.headers.get("host") || request.headers.get("x-forwarded-host");
+
+      let validOrigin = false;
+      if (origin) {
+        try {
+          const originHost = new URL(origin).host;
+          validOrigin = originHost === host;
+        } catch {
+          validOrigin = false;
+        }
+      } else if (referer) {
+        try {
+          const refererHost = new URL(referer).host;
+          validOrigin = refererHost === host;
+        } catch {
+          validOrigin = false;
+        }
+      } else {
+        // Disallow cross-site mutation without origin/referer
+        validOrigin = false;
+      }
+
+      if (!validOrigin) {
+        const csrfResponse = NextResponse.json(
+          {
+            error: "Forbidden",
+            message: "Cross-Site Request Forgery (CSRF) protection: Origin verification failed.",
+          },
+          { status: 403 }
+        );
+        for (const header of SECURITY_HEADERS) {
+          csrfResponse.headers.set(header.key, header.value);
+        }
+        return csrfResponse;
+      }
+    }
+
     const forwarded = request.headers.get("x-forwarded-for");
     const ip = forwarded ? forwarded.split(",")[0].trim() : request.headers.get("x-real-ip") || "127.0.0.1";
     const tierName = getTierForPath(pathname);
     const tierConfig = RATE_LIMIT_TIERS[tierName] || RATE_LIMIT_TIERS.api;
     const rateKey = `${tierName}:${ip}`;
 
-    const limitResult = rateLimiter.check(rateKey, tierConfig);
+    const limitResult = await rateLimiter.check(rateKey, tierConfig);
 
     if (!limitResult.allowed) {
       const response = NextResponse.json(

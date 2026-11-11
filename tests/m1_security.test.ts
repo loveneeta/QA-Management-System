@@ -128,8 +128,8 @@ async function runSecurityTests() {
       adminClient.release();
     }
 
-    assert(tenantAId && tenantBId && tenantAId !== tenantBId, "Two distinct tenant companies provisioned");
-    assert(floorAId && floorBId, "Factory floors created for both tenants");
+    assert(Boolean(tenantAId && tenantBId && tenantAId !== tenantBId), "Two distinct tenant companies provisioned");
+    assert(Boolean(floorAId && floorBId), "Factory floors created for both tenants");
 
     // ---------------------------------------------------------
     // TEST SUITE 3: PostgreSQL Row-Level Security (RLS) Enforcement

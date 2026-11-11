@@ -475,7 +475,7 @@ export function LaunchCenterModule({
 
               <div className="p-3 bg-white rounded-lg border border-slate-200 text-xs">
                 <span className="text-slate-400 block mb-1">Deployment Statement:</span>
-                <p className="text-slate-700 italic">"{certificate.notes}"</p>
+                <p className="text-slate-700 italic">&ldquo;{certificate.notes}&rdquo;</p>
               </div>
 
               <div className="p-3 bg-slate-100 rounded-lg border border-slate-200 text-xs font-mono break-all">

@@ -322,7 +322,7 @@ async function runM7Tests() {
     // -----------------------------------------------------------------
     console.log("\n--- 5. Midline Inspection Execution & Dynamic Checklist Ingestion ---");
 
-    let midlineInspectionId: string;
+    let midlineInspectionId: string = "";
     const sampleSize = 15; // 10% of 150 pieces
 
     await withTenantContext({ tenantId: tenantAId, userId: inspectorId }, async (tClient) => {
