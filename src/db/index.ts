@@ -4,13 +4,15 @@ import * as schema from "./schema";
 
 const { Pool } = pg;
 
+const port = process.env.PGPORT || process.env.DATABASE_PORT || "5434";
+
 const appUrl =
   process.env.DATABASE_APP_URL ||
-  "postgresql://qa_app_user:qa_app_local_pw_2026@127.0.0.1:5433/qa_management";
+  `postgresql://qa_app_user:qa_app_local_pw_2026@127.0.0.1:${port}/qa_management`;
 
 const adminUrl =
   process.env.DATABASE_ADMIN_URL ||
-  "postgresql://qa_admin:qa_admin_local_pw_2026@127.0.0.1:5433/qa_management";
+  `postgresql://qa_admin:qa_admin_local_pw_2026@127.0.0.1:${port}/qa_management`;
 
 export const appPool = new Pool({
   connectionString: appUrl,

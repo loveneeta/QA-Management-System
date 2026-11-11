@@ -1,3 +1,5 @@
+import { appPool } from "@/db";
+
 export interface RateLimitConfig {
   windowMs: number;
   max: number;
@@ -15,12 +17,14 @@ interface ClientBucket {
   timestamps: number[];
 }
 
+/**
+ * In-Memory Rate Limiter (Used for unit testing and local failover)
+ */
 export class InMemoryRateLimiter {
   private store: Map<string, ClientBucket> = new Map();
   private cleanupInterval: NodeJS.Timeout | null = null;
 
   constructor() {
-    // Run periodic cleanup every 5 minutes to avoid memory leaks
     if (typeof setInterval !== "undefined") {
       this.cleanupInterval = setInterval(() => this.cleanup(), 5 * 60 * 1000);
       if (this.cleanupInterval.unref) {
@@ -39,7 +43,6 @@ export class InMemoryRateLimiter {
       this.store.set(key, bucket);
     }
 
-    // Filter out timestamps outside the sliding window
     bucket.timestamps = bucket.timestamps.filter((ts) => ts > windowStart);
 
     const limit = config.max;
@@ -59,7 +62,6 @@ export class InMemoryRateLimiter {
       };
     }
 
-    // Record this request
     bucket.timestamps.push(now);
 
     return {
@@ -80,6 +82,7 @@ export class InMemoryRateLimiter {
 
   public getStats() {
     return {
+      backend: "in_memory",
       activeBuckets: this.store.size,
       totalTrackedIPs: this.store.size,
     };
@@ -97,8 +100,85 @@ export class InMemoryRateLimiter {
   }
 }
 
-// Global singleton rate limiter instance
-export const rateLimiter = new InMemoryRateLimiter();
+/**
+ * Shared Atomic PostgreSQL-backed Rate Limiter
+ * Suitable for multi-instance cluster deployments behind load balancers.
+ * Uses atomic PostgreSQL UPSERT with sliding expiration window.
+ */
+export class PostgresRateLimiter {
+  private localFallback = new InMemoryRateLimiter();
+
+  public async check(key: string, config: RateLimitConfig): Promise<RateLimitResult> {
+    const now = Date.now();
+    const windowStart = now - config.windowMs;
+
+    try {
+      const res = await appPool.query(
+        `INSERT INTO rate_limit_entries (key, count, window_start_ms, expires_at)
+         VALUES ($1, 1, $2, to_timestamp(($2 + $3) / 1000.0))
+         ON CONFLICT (key) DO UPDATE
+         SET 
+           count = CASE 
+             WHEN rate_limit_entries.window_start_ms < $4 THEN 1 
+             ELSE rate_limit_entries.count + 1 
+           END,
+           window_start_ms = CASE 
+             WHEN rate_limit_entries.window_start_ms < $4 THEN $2 
+             ELSE rate_limit_entries.window_start_ms 
+           END,
+           expires_at = to_timestamp(($2 + $3) / 1000.0)
+         RETURNING count, window_start_ms;`,
+        [key, now, config.windowMs, windowStart]
+      );
+
+      const row = res.rows[0];
+      const count = Number(row.count);
+      const rowWindowStart = Number(row.window_start_ms);
+      const limit = config.max;
+      const allowed = count <= limit;
+      const remaining = Math.max(0, limit - count);
+      const resetTime = Math.ceil((rowWindowStart + config.windowMs) / 1000);
+      const retryAfter = allowed
+        ? undefined
+        : Math.max(1, Math.ceil((rowWindowStart + config.windowMs - now) / 1000));
+
+      return {
+        allowed,
+        limit,
+        remaining,
+        reset: resetTime,
+        retryAfter,
+      };
+    } catch {
+      // In case of momentary database connection drop, fail soft with in-memory limiter
+      return this.localFallback.check(key, config);
+    }
+  }
+
+  public async reset(key?: string): Promise<void> {
+    try {
+      if (key) {
+        await appPool.query("DELETE FROM rate_limit_entries WHERE key = $1;", [key]);
+      } else {
+        await appPool.query("DELETE FROM rate_limit_entries;");
+      }
+    } catch {
+      // ignore
+    }
+    this.localFallback.reset(key);
+  }
+
+  public getStats() {
+    return {
+      backend: "postgresql_atomic",
+      activeBuckets: this.localFallback.getStats().activeBuckets,
+      totalTrackedIPs: this.localFallback.getStats().totalTrackedIPs,
+    };
+  }
+}
+
+// Global shared atomic rate limiter instance
+export const rateLimiter = new PostgresRateLimiter();
 
 // Tiered rate limit definitions
 export const RATE_LIMIT_TIERS: Record<string, RateLimitConfig> = {

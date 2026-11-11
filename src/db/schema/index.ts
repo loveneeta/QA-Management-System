@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, boolean, timestamp, jsonb, integer, numeric } from "drizzle-orm/pg-core";
+import { pgTable, uuid, varchar, text, boolean, timestamp, jsonb, integer, numeric, bigint } from "drizzle-orm/pg-core";
 
 // 1. Companies (Tenants)
 export const companies = pgTable("companies", {
@@ -447,4 +447,12 @@ export const qcDispatchShipments = pgTable("qc_dispatch_shipments", {
   dispatchedAt: timestamp("dispatched_at", { withTimezone: true }).notNull().defaultNow(),
   notes: text("notes"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// 29. Rate Limit Entries (Milestone 11 - Atomic Distributed Multi-Instance Rate Limiting)
+export const rateLimitEntries = pgTable("rate_limit_entries", {
+  key: varchar("key", { length: 255 }).primaryKey(),
+  count: integer("count").notNull().default(1),
+  windowStartMs: bigint("window_start_ms", { mode: "number" }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
