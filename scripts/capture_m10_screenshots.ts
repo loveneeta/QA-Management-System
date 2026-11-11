@@ -106,7 +106,7 @@ async function captureM10Screenshots() {
     // Open mobile menu
     await page.evaluate(() => {
       const headerBtns = Array.from(document.querySelectorAll("header button"));
-      if (headerBtns[0]) headerBtns[0].click();
+      if (headerBtns[0]) (headerBtns[0] as HTMLElement).click();
     });
     await new Promise((r) => setTimeout(r, 500));
 
