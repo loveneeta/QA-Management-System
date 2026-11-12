@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
                 pc.id AS category_id, pc.name AS category_name, pc.code AS category_code,
                 COUNT(DISTINCT pd.id)::int AS drawing_count,
                 COALESCE(
-                  json_agg(
+                  jsonb_agg(
                     DISTINCT jsonb_build_object(
                       'id', pd.id,
                       'drawingNumber', pd.drawing_number,

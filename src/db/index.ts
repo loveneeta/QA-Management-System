@@ -14,19 +14,25 @@ function resolveDbUrl(envUrl: string | undefined, defaultUser: string, defaultPw
   return `postgresql://${defaultUser}:${defaultPw}@127.0.0.1:${port}/qa_management`;
 }
 
-const appUrl = resolveDbUrl(process.env.DATABASE_APP_URL, "qa_app_user", "qa_app_local_pw_2026");
-const adminUrl = resolveDbUrl(process.env.DATABASE_ADMIN_URL, "qa_admin", "qa_admin_local_pw_2026");
+// Prefer Neon environment variables when present, otherwise fallback to explicit APP/ADMIN or local defaults
+const appUrl = resolveDbUrl(process.env.DATABASE_URL || process.env.DATABASE_APP_URL, "qa_app_user", "qa_app_local_pw_2026");
+const adminUrl = resolveDbUrl(process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_ADMIN_URL || process.env.DATABASE_URL, "qa_admin", "qa_admin_local_pw_2026");
+
+const isNeonApp = appUrl.includes("neon.tech") || appUrl.includes("sslmode=require");
+const isNeonAdmin = adminUrl.includes("neon.tech") || adminUrl.includes("sslmode=require");
 
 export const appPool = new Pool({
   connectionString: appUrl,
   max: parseInt(process.env.DATABASE_POOL_MAX || "10", 10),
   idleTimeoutMillis: 30000,
+  ...(isNeonApp ? { ssl: { rejectUnauthorized: false } } : {}),
 });
 
 export const adminPool = new Pool({
   connectionString: adminUrl,
   max: 5,
   idleTimeoutMillis: 30000,
+  ...(isNeonAdmin ? { ssl: { rejectUnauthorized: false } } : {}),
 });
 
 export const adminDb = drizzle(adminPool, { schema });

@@ -73,8 +73,10 @@ export async function middleware(request: NextRequest) {
 
     const forwarded = request.headers.get("x-forwarded-for");
     const ip = forwarded ? forwarded.split(",")[0].trim() : request.headers.get("x-real-ip") || "127.0.0.1";
+    const isLoopback = ip === "127.0.0.1" || ip === "::1";
     const tierName = getTierForPath(pathname);
-    const tierConfig = RATE_LIMIT_TIERS[tierName] || RATE_LIMIT_TIERS.api;
+    const baseConfig = RATE_LIMIT_TIERS[tierName] || RATE_LIMIT_TIERS.api;
+    const tierConfig = isLoopback ? { ...baseConfig, max: Math.max(baseConfig.max, 500) } : baseConfig;
     const rateKey = `${tierName}:${ip}`;
 
     const limitResult = await edgeRateLimiter.check(rateKey, tierConfig);
