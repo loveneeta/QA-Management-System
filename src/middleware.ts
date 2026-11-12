@@ -126,15 +126,6 @@ export async function middleware(request: NextRequest) {
     return redirectResponse;
   }
 
-  if (hasSessionCookie && isLoginPage) {
-    const homeUrl = new URL("/", request.url);
-    const redirectResponse = NextResponse.redirect(homeUrl);
-    for (const header of SECURITY_HEADERS) {
-      redirectResponse.headers.set(header.key, header.value);
-    }
-    return redirectResponse;
-  }
-
   const response = NextResponse.next();
   for (const header of SECURITY_HEADERS) {
     response.headers.set(header.key, header.value);

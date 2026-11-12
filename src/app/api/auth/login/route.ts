@@ -179,7 +179,7 @@ export async function POST(req: NextRequest) {
       name: SESSION_COOKIE_NAME,
       value: session.sessionId,
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: req.nextUrl.protocol === "https:",
       sameSite: "lax",
       path: "/",
       expires: session.expiresAt,

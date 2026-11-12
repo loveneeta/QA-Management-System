@@ -5,7 +5,9 @@ import { adminDb } from "@/db";
 import { liveMessages, type LiveMessage } from "@/db/schema";
 
 const realtimeUrl = process.env.NEON_REALTIME_URL || "";
-const realtimeSecret = process.env.NEON_REALTIME_SECRET || "";
+// Provide a valid base64url 32-byte fallback secret during build/testing when unconfigured
+const realtimeSecret =
+  process.env.NEON_REALTIME_SECRET || "nrt_live_1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 export const realtime = realtimeUrl
   ? createRealtime({

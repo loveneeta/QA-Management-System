@@ -54,6 +54,7 @@ jobs:
         env:
           NODE_ENV: production
           NEXT_TELEMETRY_DISABLED: 1
+          NEON_REALTIME_SECRET: nrt_live_1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
       - name: 5. Initialize test database schema
         run: npm run db:setup
@@ -74,6 +75,7 @@ jobs:
           PG_SUPERUSER_PASSWORD: postgres
           SESSION_SIGNING_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           SESSION_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          NEON_REALTIME_SECRET: nrt_live_1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
       - name: 7. Dependency & Security checks
         run: npm audit --audit-level=critical

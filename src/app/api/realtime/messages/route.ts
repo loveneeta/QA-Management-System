@@ -6,6 +6,15 @@ import { liveMessages } from "@/db/schema";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  if (
+    !process.env.NEON_REALTIME_SECRET ||
+    process.env.NEON_REALTIME_SECRET === "nrt_live_1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  ) {
+    return NextResponse.json(
+      { error: "Neon Realtime secret is not configured" },
+      { status: 503 }
+    );
+  }
   const channel = req.nextUrl.searchParams.get("channel") || "general";
   const query = liveMessagesQuery(channel);
   const sealedQuery = await realtime.seal({ query });

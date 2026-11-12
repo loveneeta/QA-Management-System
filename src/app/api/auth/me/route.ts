@@ -5,12 +5,16 @@ import { adminPool } from "@/db";
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
-    return NextResponse.json({ authenticated: false }, { status: 401 });
+    const res = NextResponse.json({ authenticated: false }, { status: 401 });
+    res.cookies.delete(SESSION_COOKIE_NAME);
+    return res;
   }
 
   const session = await getSession(sessionId);
   if (!session) {
-    return NextResponse.json({ authenticated: false }, { status: 401 });
+    const res = NextResponse.json({ authenticated: false }, { status: 401 });
+    res.cookies.delete(SESSION_COOKIE_NAME);
+    return res;
   }
 
   const client = await adminPool.connect();

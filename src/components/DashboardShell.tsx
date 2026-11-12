@@ -324,6 +324,9 @@ export function DashboardShell({
       const res = await fetch("/api/auth/me");
       if (!res.ok) {
         if (res.status === 401) {
+          if (typeof document !== "undefined") {
+            document.cookie = "qa_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+          }
           if (typeof window !== "undefined") {
             window.location.href = "/login";
           } else {
@@ -332,6 +335,7 @@ export function DashboardShell({
           return;
         }
         showToast("error", "Failed to retrieve user session. Please check connection.");
+        setLoading(false);
         return;
       }
       const data = await res.json();
