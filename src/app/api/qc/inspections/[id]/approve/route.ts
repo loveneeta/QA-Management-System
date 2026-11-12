@@ -266,9 +266,9 @@ export async function POST(
       // 5. STAGE-SPECIFIC CLEARANCE GATES:
       let dispatchClearanceId: string | null = null;
       let finalQcCleared = false;
-      // If decision is approved and all 5 pieces passed (accepted_quantity == 5),
-      // advance the order item to 'in_production' (Inline clearance granted!)
-      if (insp.stage === "inline" && decision === "approved" && insp.accepted_quantity === insp.inspected_quantity) {
+      // If decision is approved and all pieces passed,
+      // advance the order item to 'in_production'
+      if (["inline", "raw_material", "component", "white_goods"].includes(insp.stage) && decision === "approved" && insp.accepted_quantity === insp.inspected_quantity) {
         await client.query(
           `UPDATE production_order_items
            SET status = 'in_production'

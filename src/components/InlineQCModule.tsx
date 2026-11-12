@@ -160,9 +160,11 @@ export function InlineQCModule({
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [stageFilter, setStageFilter] = useState("ALL");
 
   // Create Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createStage, setCreateStage] = useState<"inline" | "raw_material" | "component" | "white_goods">("inline");
   const [selectedOrderId, setSelectedOrderId] = useState("");
   const [selectedOrderItemId, setSelectedOrderItemId] = useState("");
   const [selectedFloorId, setSelectedFloorId] = useState("");
@@ -221,7 +223,8 @@ export function InlineQCModule({
   const fetchInspections = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/qc/inspections?stage=inline");
+      const stageParam = stageFilter === "ALL" ? "ALL" : stageFilter;
+      const res = await fetch(`/api/qc/inspections?stage=${stageParam}`);
       if (res.ok) {
         const data = await res.json();
         setInspections(data.inspections || []);
@@ -235,7 +238,7 @@ export function InlineQCModule({
 
   useEffect(() => {
     fetchInspections();
-  }, []);
+  }, [stageFilter]);
 
   // Filter pending order items that need First-5 Inline QC
   const pendingOrderLines: { order: OrderItem; item: OrderItem["items"][0] }[] = [];
@@ -278,6 +281,7 @@ export function InlineQCModule({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          stage: createStage,
           orderId: selectedOrderId,
           orderItemId: selectedOrderItemId,
           floorId: selectedFloorId || undefined,
@@ -607,6 +611,17 @@ export function InlineQCModule({
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <Filter className="w-3.5 h-3.5 text-qa-muted" />
           <select
+            value={stageFilter}
+            onChange={(e) => setStageFilter(e.target.value)}
+            className="px-2.5 py-1.5 bg-qa-bg border border-qa-border rounded-lg text-xs font-semibold text-qa-text focus:outline-none"
+          >
+            <option value="ALL">All Stages</option>
+            <option value="inline">Inline QC</option>
+            <option value="raw_material">Raw Material QC</option>
+            <option value="component">Component QC</option>
+            <option value="white_goods">White Goods QC</option>
+          </select>
+          <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="px-2.5 py-1.5 bg-qa-bg border border-qa-border rounded-lg text-xs font-semibold text-qa-text focus:outline-none"
@@ -652,9 +667,24 @@ export function InlineQCModule({
                       <div className="flex items-center gap-1.5">
                         <span className="text-qa-accent font-semibold">{insp.inspection_number}</span>
                       </div>
-                      <span className="text-[10px] text-qa-muted block font-sans">
-                        {new Date(insp.created_at).toLocaleDateString()}
-                      </span>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span
+                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-bold border ${
+                            insp.stage === "raw_material"
+                              ? "bg-amber-100 text-amber-800 border-amber-200"
+                              : insp.stage === "component"
+                              ? "bg-cyan-100 text-cyan-800 border-cyan-200"
+                              : insp.stage === "white_goods"
+                              ? "bg-indigo-100 text-indigo-800 border-indigo-200"
+                              : "bg-emerald-100 text-emerald-800 border-emerald-200"
+                          }`}
+                        >
+                          {insp.stage.replace(/_/g, " ")}
+                        </span>
+                        <span className="text-[10px] text-qa-muted font-sans">
+                          {new Date(insp.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3 px-4">
                       <span className="font-bold text-qa-navy font-mono">{insp.order_number}</span>
@@ -780,6 +810,22 @@ export function InlineQCModule({
             </div>
 
             <form onSubmit={handleCreateInspection} className="space-y-4 text-xs">
+              <div>
+                <label className="font-semibold text-qa-text block mb-1">
+                  Manufacturing Inspection Stage
+                </label>
+                <select
+                  value={createStage}
+                  onChange={(e) => setCreateStage(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold text-xs"
+                >
+                  <option value="inline">Inline QC (First-5 Piece Clearance)</option>
+                  <option value="raw_material">Raw Material QC (Receiving Verification)</option>
+                  <option value="component">Component QC (Sub-Assembly Inspection)</option>
+                  <option value="white_goods">White Goods QC (Pre-Inline Stage)</option>
+                </select>
+              </div>
+
               <div>
                 <label className="font-semibold text-qa-text block mb-1">
                   Select Order Line Item (Pending Clearance)

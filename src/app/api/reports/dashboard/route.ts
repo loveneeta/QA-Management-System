@@ -172,7 +172,14 @@ export async function GET(req: NextRequest) {
            FROM qc_inspections
            WHERE tenant_id = $1
            GROUP BY stage
-           ORDER BY CASE stage WHEN 'inline' THEN 1 WHEN 'midline' THEN 2 WHEN 'final' THEN 3 ELSE 4 END`,
+           ORDER BY CASE stage 
+             WHEN 'raw_material' THEN 1 
+             WHEN 'component' THEN 2 
+             WHEN 'white_goods' THEN 3 
+             WHEN 'inline' THEN 4 
+             WHEN 'midline' THEN 5 
+             WHEN 'final' THEN 6 
+             ELSE 7 END`,
           [tenantId]
         );
 
