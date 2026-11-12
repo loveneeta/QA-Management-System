@@ -36,9 +36,9 @@ async function main() {
     DO $$
     BEGIN
       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'qa_admin') THEN
-        CREATE ROLE qa_admin WITH LOGIN PASSWORD 'qa_admin_local_pw_2026' CREATEDB;
+        CREATE ROLE qa_admin WITH LOGIN PASSWORD 'qa_admin_local_pw_2026' CREATEDB BYPASSRLS;
       ELSE
-        ALTER ROLE qa_admin WITH LOGIN PASSWORD 'qa_admin_local_pw_2026';
+        ALTER ROLE qa_admin WITH LOGIN PASSWORD 'qa_admin_local_pw_2026' BYPASSRLS;
       END IF;
 
       IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'qa_app_user') THEN
@@ -50,6 +50,7 @@ async function main() {
     $$;
   `);
 
+  await superuserClient.query(`ALTER ROLE qa_admin BYPASSRLS;`);
   await superuserClient.query(`ALTER DATABASE qa_management OWNER TO qa_admin;`);
   await superuserClient.end();
 
