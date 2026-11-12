@@ -613,22 +613,31 @@ BEFORE UPDATE OR DELETE ON qc_evidence
 FOR EACH ROW EXECUTE FUNCTION prevent_evidence_modification_or_deletion();
 
 -- D. Inspection quantities invariant trigger
-CREATE OR REPLACE FUNCTION validate_inspection_quantities_invariant()
+CREATE OR REPLACE FUNCTION validate_inspection_quantity_invariant()
 RETURNS TRIGGER AS $$
 BEGIN
-  IF (NEW.accepted_quantity + NEW.rework_quantity + NEW.rejected_quantity) > NEW.inspected_quantity THEN
-    RAISE EXCEPTION 'Quantity invariant violation: accepted (%) + rework (%) + rejected (%) cannot exceed inspected_quantity (%)',
-      NEW.accepted_quantity, NEW.rework_quantity, NEW.rejected_quantity, NEW.inspected_quantity;
+  -- When inspection is submitted or completed, sum of dispositioned quantities must equal inspected quantity
+  IF NEW.status IN ('submitted', 'under_review', 'approved', 'rework_required', 'rejected') THEN
+    IF (NEW.accepted_quantity + NEW.rework_quantity + NEW.rejected_quantity) <> NEW.inspected_quantity THEN
+      RAISE EXCEPTION 'Quantity Invariant Violation: accepted (%) + rework (%) + rejected (%) must equal inspected quantity (%)',
+        NEW.accepted_quantity, NEW.rework_quantity, NEW.rejected_quantity, NEW.inspected_quantity;
+    END IF;
+  ELSE
+    IF (NEW.accepted_quantity + NEW.rework_quantity + NEW.rejected_quantity) > NEW.inspected_quantity THEN
+      RAISE EXCEPTION 'Quantity Invariant Violation: accepted (%) + rework (%) + rejected (%) cannot exceed inspected quantity (%)',
+        NEW.accepted_quantity, NEW.rework_quantity, NEW.rejected_quantity, NEW.inspected_quantity;
+    END IF;
   END IF;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_validate_inspection_quantities ON qc_inspections;
-CREATE TRIGGER trg_validate_inspection_quantities
+DROP TRIGGER IF EXISTS trg_validate_inspection_quantity_invariant ON qc_inspections;
+CREATE TRIGGER trg_validate_inspection_quantity_invariant
   BEFORE INSERT OR UPDATE ON qc_inspections
   FOR EACH ROW
-  EXECUTE FUNCTION validate_inspection_quantities_invariant();
+  EXECUTE FUNCTION validate_inspection_quantity_invariant();
 
 -- E. Rework events immutability trigger
 CREATE OR REPLACE FUNCTION prevent_rework_event_mutation()
