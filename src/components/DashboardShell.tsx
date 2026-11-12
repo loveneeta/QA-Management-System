@@ -411,6 +411,12 @@ export function DashboardShell({
 
   useEffect(() => {
     loadData();
+    const timeout = setTimeout(() => {
+      if (typeof window !== "undefined") {
+        window.location.href = "/login";
+      }
+    }, 4000);
+    return () => clearTimeout(timeout);
   }, []);
 
   const handleLogout = async () => {
