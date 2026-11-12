@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { rateLimiter, RATE_LIMIT_TIERS, getTierForPath } from "./lib/security/rateLimiter";
+import { edgeRateLimiter, RATE_LIMIT_TIERS, getTierForPath } from "./lib/security/edgeRateLimiter";
 import { SECURITY_HEADERS } from "./lib/security/headers";
 
 export async function middleware(request: NextRequest) {
@@ -77,7 +77,7 @@ export async function middleware(request: NextRequest) {
     const tierConfig = RATE_LIMIT_TIERS[tierName] || RATE_LIMIT_TIERS.api;
     const rateKey = `${tierName}:${ip}`;
 
-    const limitResult = await rateLimiter.check(rateKey, tierConfig);
+    const limitResult = await edgeRateLimiter.check(rateKey, tierConfig);
 
     if (!limitResult.allowed) {
       const response = NextResponse.json(

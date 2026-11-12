@@ -1,3 +1,5 @@
+import { appPool } from "@/db";
+
 export interface RateLimitConfig {
   windowMs: number;
   max: number;
@@ -111,7 +113,6 @@ export class PostgresRateLimiter {
     const windowStart = now - config.windowMs;
 
     try {
-      const { appPool } = await import("@/db");
       const res = await appPool.query(
         `INSERT INTO rate_limit_entries (key, count, window_start_ms, expires_at)
          VALUES ($1, 1, $2, to_timestamp(($2 + $3) / 1000.0))
@@ -156,7 +157,6 @@ export class PostgresRateLimiter {
 
   public async reset(key?: string): Promise<void> {
     try {
-      const { appPool } = await import("@/db");
       if (key) {
         await appPool.query("DELETE FROM rate_limit_entries WHERE key = $1;", [key]);
       } else {
@@ -177,11 +177,8 @@ export class PostgresRateLimiter {
   }
 }
 
-// Global Edge-compatible in-memory rate limiter instance for Next.js Routing Middleware
-export const rateLimiter = new InMemoryRateLimiter();
-
-// Database-backed rate limiter instance for API handlers
-export const postgresRateLimiter = new PostgresRateLimiter();
+// Global shared atomic rate limiter instance
+export const rateLimiter = new PostgresRateLimiter();
 
 // Tiered rate limit definitions
 export const RATE_LIMIT_TIERS: Record<string, RateLimitConfig> = {
