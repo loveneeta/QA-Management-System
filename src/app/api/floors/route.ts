@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
                 COUNT(DISTINCT fd.id)::int AS department_count,
                 COUNT(DISTINCT ufa.user_id)::int AS assigned_user_count,
                 COALESCE(
-                  json_agg(
+                  jsonb_agg(
                     DISTINCT jsonb_build_object('id', fd.id, 'name', fd.name, 'code', fd.code)
                   ) FILTER (WHERE fd.id IS NOT NULL), '[]'::jsonb
                 ) AS departments

@@ -25,7 +25,7 @@ export const appPool = new Pool({
   connectionString: appUrl,
   max: parseInt(process.env.DATABASE_POOL_MAX || "10", 10),
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 30000,
   ...(isNeonApp ? { ssl: { rejectUnauthorized: false } } : {}),
 });
 
@@ -33,7 +33,7 @@ export const adminPool = new Pool({
   connectionString: adminUrl,
   max: 10,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 30000,
   ...(isNeonAdmin ? { ssl: { rejectUnauthorized: false } } : {}),
 });
 
