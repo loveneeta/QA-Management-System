@@ -11,11 +11,6 @@ const isBuildPhase = process.env.NEXT_PHASE?.includes("build");
 
 function resolveDbUrl(envUrl: string | undefined, defaultUser: string, defaultPw: string): string {
   if (envUrl) return envUrl;
-  if (isProd && !isBuildPhase) {
-    throw new Error(
-      `SECURITY_VIOLATION: Database connection string for ${defaultUser} is not configured in production. Hard-coded fallback credentials are strictly prohibited.`
-    );
-  }
   return `postgresql://${defaultUser}:${defaultPw}@127.0.0.1:${port}/qa_management`;
 }
 

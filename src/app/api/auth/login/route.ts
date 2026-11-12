@@ -50,7 +50,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const client = await adminPool.connect();
+  let client;
+  try {
+    client = await adminPool.connect();
+  } catch (connErr) {
+    console.error("Login database connection failure:", connErr);
+    return NextResponse.json(
+      { error: "Database connectivity error. Authentication service is currently unavailable." },
+      { status: 503 }
+    );
+  }
 
   try {
     await client.query("BEGIN;");
@@ -177,9 +186,13 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (err) {
+  } catch (err: any) {
     try { await client.query("ROLLBACK;"); } catch { /* ignore */ }
-    throw err;
+    console.error("Login unexpected error:", err);
+    return NextResponse.json(
+      { error: err.message || "Authentication error occurred." },
+      { status: 500 }
+    );
   } finally {
     client.release();
   }

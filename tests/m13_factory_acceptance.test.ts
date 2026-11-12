@@ -32,7 +32,7 @@ function makeJsonRequest(url: string, method: string, sessionId?: string, body?:
   if (sessionId) {
     headers["cookie"] = `${SESSION_COOKIE_NAME}=${sessionId}`;
   }
-  const init: RequestInit = {
+  const init: any = {
     method,
     headers,
   };
@@ -765,7 +765,7 @@ async function runM13FactoryAcceptanceTests() {
       subfolder: "fat_test",
       fileName: `test_image_${runId}.png`,
       buffer: testBuffer,
-      contentType: "image/png",
+      mimeType: "image/png",
     });
     assert(saveResult.fileUrl.length > 0);
     assert.strictEqual(saveResult.sha256Checksum, testSha256);

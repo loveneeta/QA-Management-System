@@ -3,8 +3,6 @@ import type { NextRequest } from "next/server";
 import { rateLimiter, RATE_LIMIT_TIERS, getTierForPath } from "./lib/security/rateLimiter";
 import { SECURITY_HEADERS } from "./lib/security/headers";
 
-export const runtime = "nodejs";
-
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
