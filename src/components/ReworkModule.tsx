@@ -316,7 +316,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
             <div>
               <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Rework & Rejection Management</h1>
               <p className="text-sm text-gray-500">
-                Dedicated non-conformance lifecycle, before/after evidence verification, and controlled disposition
+                Non-conformance lifecycle, repair actions, and scrap disposition.
               </p>
             </div>
           </div>

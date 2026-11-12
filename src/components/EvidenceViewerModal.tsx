@@ -72,10 +72,7 @@ export function EvidenceViewerModal({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-sm tracking-tight">Verified Cryptographic Evidence</h3>
-                <span className="text-[10px] font-mono bg-emerald-950 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded font-bold">
-                  NON-REPUDIATION VERIFIED
-                </span>
+                <h3 className="text-base font-semibold tracking-tight">Evidence Photo Details</h3>
               </div>
               <p className="text-xs text-slate-400 font-mono">
                 ID: {evidence.id} {evidence.piece_number ? `• Piece #${evidence.piece_number}` : ""}

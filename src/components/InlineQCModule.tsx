@@ -518,14 +518,9 @@ export function InlineQCModule({
       {/* Top Banner & Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-qa-navy tracking-tight">Inline QC Engine & First-5 Pieces Rule</h1>
-            <span className="bg-amber-100 text-amber-800 text-[10px] font-mono px-2 py-0.5 rounded font-bold border border-amber-300">
-              MANDATORY GATE
-            </span>
-          </div>
-          <p className="text-xs text-qa-muted mt-0.5">
-            Strict enforcement of the First 5 pieces protocol per production order line before factory full-scale run clearance.
+          <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Inline & Stage Inspections</h1>
+          <p className="text-sm text-qa-muted mt-1">
+            First-5 sample pieces protocol and manufacturing stage quality control.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -539,10 +534,10 @@ export function InlineQCModule({
           </button>
           <button
             onClick={handleOpenCreate}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy text-white text-xs font-semibold hover:bg-qa-blue shadow-sm transition"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy text-white text-sm font-medium hover:bg-qa-blue shadow-sm transition"
           >
             <Plus className="w-4 h-4 text-qa-accent" />
-            <span>New First-5 Inspection</span>
+            <span>New Inspection</span>
           </button>
         </div>
       </div>
@@ -551,46 +546,43 @@ export function InlineQCModule({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-qa-surface border border-qa-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-qa-muted">First-5 Protocol Runs</span>
+            <span className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Total Inspections</span>
             <ClipboardCheck className="w-4 h-4 text-qa-accent" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono text-qa-navy">{totalCount}</span>
-            <span className="text-[10px] text-slate-500 font-semibold">executed</span>
           </div>
         </div>
 
         <div className="bg-qa-surface border border-qa-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-qa-muted">Pending Inline QC</span>
+            <span className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Pending Review</span>
             <AlertTriangle className="w-4 h-4 text-amber-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono text-amber-600">{pendingClearanceCount}</span>
-            <span className="text-[10px] text-amber-700 font-semibold">orders locked</span>
           </div>
         </div>
 
         <div className="bg-qa-surface border border-qa-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-qa-muted">Clearance Granted</span>
+            <span className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Approved</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono text-emerald-600">{approvedCount}</span>
-            <span className="text-[10px] text-emerald-700 font-semibold">in_production</span>
           </div>
         </div>
 
         <div className="bg-qa-surface border border-qa-border rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-qa-muted">Quantity Invariant</span>
+            <span className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Sample Balance</span>
             <ShieldCheck className="w-4 h-4 text-qa-accent" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-xs font-bold font-mono text-qa-navy">A + R + X = 5</span>
-            <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold">
-              PostgreSQL TRIGGER
+            <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-bold">
+              Verified
             </span>
           </div>
         </div>
@@ -796,9 +788,9 @@ export function InlineQCModule({
           <div className="bg-qa-surface rounded-xl max-w-lg w-full p-6 shadow-2xl border border-qa-border animate-in fade-in">
             <div className="flex items-center justify-between border-b border-qa-border pb-3 mb-4">
               <div>
-                <h3 className="font-bold text-qa-navy text-sm">Initiate First-5 Inline QC Inspection</h3>
+                <h3 className="text-base font-semibold text-qa-navy">New Stage Inspection</h3>
                 <p className="text-xs text-qa-muted mt-0.5">
-                  Pre-populates 5 piece protocol with checklist and tolerance specifications.
+                  Select a production order line and inspection stage.
                 </p>
               </div>
               <button
@@ -1523,7 +1515,7 @@ export function InlineQCModule({
           <div className="bg-qa-surface rounded-xl max-w-lg w-full p-6 shadow-2xl border border-qa-border">
             <div className="flex items-center justify-between border-b border-qa-border pb-3 mb-4">
               <div>
-                <h3 className="font-bold text-qa-navy text-sm">QA Manager First-5 Clearance Gate</h3>
+                <h3 className="text-base font-semibold text-qa-navy">Inspection Approval</h3>
                 <p className="text-xs text-qa-muted mt-0.5">
                   Inspection {targetInspectionForApproval.inspection_number} • {targetInspectionForApproval.product_name}
                 </p>

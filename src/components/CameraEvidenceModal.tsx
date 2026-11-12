@@ -294,10 +294,7 @@ export function CameraEvidenceModal({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-sm tracking-tight">Live In-App QC Camera</h3>
-                <span className="text-[10px] font-mono bg-blue-900/60 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded font-bold">
-                  NON-REPUDIATION MODE
-                </span>
+                <h3 className="text-base font-semibold tracking-tight">Evidence Photo Capture</h3>
               </div>
               <p className="text-xs text-slate-400">
                 Piece #{pieceNumber} {defectCode ? `• Defect: ${defectCode}` : ""} • {productName} ({sku})

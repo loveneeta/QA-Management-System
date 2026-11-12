@@ -302,18 +302,11 @@ export function ReportingModule({
         <div className="absolute right-0 top-0 bottom-0 w-96 bg-gradient-to-l from-qa-accent/10 to-transparent pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5 mb-2">
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5" />
-                Executive Quality Intelligence
-              </span>
-              <span className="text-xs text-slate-400 font-mono">Milestone 9 • Dashboard & Analytics</span>
-            </div>
-            <h1 className="text-2xl font-black tracking-tight text-white flex items-center gap-3">
+            <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-3">
               <span>{companyName || user?.tenantName || "Enterprise"} Quality Analytics & Reporting</span>
             </h1>
-            <p className="text-slate-300 text-xs sm:text-sm mt-1 max-w-2xl">
-              Real-time First Pass Yield (FPY), stage-wise quality comparisons, defect Pareto analysis, and audited export logs adhering to PRD Sections 14.1–14.3.
+            <p className="text-slate-300 text-sm mt-1 max-w-2xl">
+              First Pass Yield (FPY), stage-wise quality comparisons, defect Pareto analysis, and audited reports.
             </p>
           </div>
 
@@ -486,10 +479,10 @@ export function ReportingModule({
               <span>QC Stage Performance Matrix</span>
             </h2>
             <p className="text-xs text-slate-500">
-              Comparative analysis across Inline (First-5), Midline (Sampling/Polishing), and Final QC stages.
+              Comparative analysis across manufacturing inspection stages.
             </p>
           </div>
-          <span className="text-[11px] font-bold text-slate-400 font-mono">PRD 14.2 Metrics</span>
+          <span className="text-xs font-semibold text-slate-400">Stage Metrics</span>
         </div>
 
         <div className="overflow-x-auto">
@@ -886,7 +879,7 @@ export function ReportingModule({
                   </p>
                 </div>
                 <div className="text-right text-xs font-mono">
-                  <div className="font-bold text-qa-accent">ISO-9001 / PRD Verified</div>
+                  <div className="font-bold text-qa-accent">QA Certified</div>
                   <div className="text-slate-500">Date: {new Date().toLocaleDateString()}</div>
                 </div>
               </div>

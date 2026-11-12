@@ -25,12 +25,13 @@ export default {
       },
       fontFamily: {
         sans: [
-          "-apple-system",
-          "BlinkMacSystemFont",
-          "Segoe UI",
-          "Roboto",
-          "Helvetica Neue",
           "Arial",
+          "Helvetica",
+          "sans-serif",
+        ],
+        mono: [
+          "Arial",
+          "Helvetica",
           "sans-serif",
         ],
       },

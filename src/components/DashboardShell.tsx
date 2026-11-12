@@ -722,9 +722,8 @@ export function DashboardShell({
           >
             <span className="flex items-center gap-2">
               <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-              <span>Inline QC (First-5)</span>
+              <span>Inline QC</span>
             </span>
-            <span className="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-mono font-bold">M4</span>
           </button>
           <button
             onClick={() => { setActiveTab("midline_qc"); setMobileMenuOpen(false); }}
@@ -734,9 +733,8 @@ export function DashboardShell({
           >
             <span className="flex items-center gap-2">
               <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-              <span>Midline QC (Sampling)</span>
+              <span>Midline QC</span>
             </span>
-            <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded font-mono font-bold">M7</span>
           </button>
           <button
             onClick={() => { setActiveTab("rework"); setMobileMenuOpen(false); }}
@@ -748,7 +746,6 @@ export function DashboardShell({
               <RotateCcw className="w-4 h-4 text-qa-accent" />
               <span>Rework & Rejections</span>
             </span>
-            <span className="text-[10px] bg-orange-500/20 text-orange-300 px-1.5 py-0.5 rounded font-mono font-bold">M6</span>
           </button>
           <button
             onClick={() => { setActiveTab("final_qc"); setMobileMenuOpen(false); }}
@@ -760,7 +757,6 @@ export function DashboardShell({
               <Truck className="w-4 h-4 text-qa-accent" />
               <span>Final QC & Dispatch</span>
             </span>
-            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">M8</span>
           </button>
           <button
             onClick={() => { setActiveTab("reports"); setMobileMenuOpen(false); }}
@@ -772,7 +768,6 @@ export function DashboardShell({
               <BarChart3 className="w-4 h-4 text-qa-accent" />
               <span>Reports & Analytics</span>
             </span>
-            <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded font-mono font-bold">M9</span>
           </button>
           <button
             onClick={() => { setActiveTab("launch"); setMobileMenuOpen(false); }}
@@ -784,7 +779,6 @@ export function DashboardShell({
               <Rocket className="w-4 h-4 text-emerald-400" />
               <span>Production Launch</span>
             </span>
-            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">M10</span>
           </button>
           <button
             onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
@@ -866,7 +860,7 @@ export function DashboardShell({
             <div className="space-y-4">
               <div>
                 <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Production Masters (M3)
+                  Production Masters
                 </div>
                 <nav className="space-y-1">
                   <button
@@ -911,7 +905,7 @@ export function DashboardShell({
 
               <div>
                 <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Platform & Organization (M1 & M2)
+                  Organization & Setup
                 </div>
                 <nav className="space-y-1">
                   <button
@@ -921,7 +915,7 @@ export function DashboardShell({
                     }`}
                   >
                     <Layers className="w-4 h-4" />
-                    <span>Workspace & Security</span>
+                    <span>Workspace Overview</span>
                   </button>
 
                   <button
@@ -946,7 +940,7 @@ export function DashboardShell({
                     }`}
                   >
                     <Settings className="w-4 h-4" />
-                    <span>Company & Watermark</span>
+                    <span>Company Profile</span>
                   </button>
 
                   <button
@@ -968,7 +962,7 @@ export function DashboardShell({
 
               <div>
                 <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Phase 1 — QC Execution Modules
+                  Quality Control
                 </div>
                 <div className="space-y-1 text-qa-muted text-xs">
                   <button
@@ -981,14 +975,7 @@ export function DashboardShell({
                   >
                     <span className="flex items-center gap-2.5">
                       <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-                      <span>Inline QC (First-5)</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "inline_qc" ? "bg-qa-accent text-white" : "bg-emerald-100 text-emerald-800"
-                      }`}
-                    >
-                      Active
+                      <span>Inline QC</span>
                     </span>
                   </button>
                   <button
@@ -1001,14 +988,7 @@ export function DashboardShell({
                   >
                     <span className="flex items-center gap-2.5">
                       <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-                      <span>Midline QC (Sampling)</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "midline_qc" ? "bg-qa-accent text-white" : "bg-blue-100 text-blue-800"
-                      }`}
-                    >
-                      Active
+                      <span>Midline QC</span>
                     </span>
                   </button>
                   <button
@@ -1023,13 +1003,6 @@ export function DashboardShell({
                       <RotateCcw className="w-4 h-4 text-qa-accent" />
                       <span>Rework & Rejections</span>
                     </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "rework" ? "bg-qa-accent text-white" : "bg-orange-100 text-orange-800"
-                      }`}
-                    >
-                      Active
-                    </span>
                   </button>
                   <button
                     onClick={() => setActiveTab("final_qc")}
@@ -1042,13 +1015,6 @@ export function DashboardShell({
                     <span className="flex items-center gap-2.5">
                       <Truck className="w-4 h-4 text-qa-accent" />
                       <span>Final QC & Dispatch</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "final_qc" ? "bg-qa-accent text-white" : "bg-purple-100 text-purple-800"
-                      }`}
-                    >
-                      Active
                     </span>
                   </button>
                   <button
@@ -1063,13 +1029,6 @@ export function DashboardShell({
                       <BarChart3 className="w-4 h-4 text-qa-accent" />
                       <span>Reports & Analytics</span>
                     </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "reports" ? "bg-qa-accent text-white" : "bg-blue-100 text-blue-800"
-                      }`}
-                    >
-                      Active
-                    </span>
                   </button>
                   <button
                     onClick={() => setActiveTab("launch")}
@@ -1082,13 +1041,6 @@ export function DashboardShell({
                     <span className="flex items-center gap-2.5">
                       <Rocket className="w-4 h-4 text-emerald-500" />
                       <span>Production Launch</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "launch" ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-800"
-                      }`}
-                    >
-                      M10
                     </span>
                   </button>
                 </div>
@@ -1161,16 +1113,16 @@ export function DashboardShell({
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
                 <div>
-                  <h1 className="text-lg font-bold text-qa-navy tracking-tight">Product Catalog & CAD Master</h1>
-                  <p className="text-xs text-qa-muted mt-0.5">
-                    Maintain technical blueprints, dimensional tolerances, wood/finish specifications, and versioned CAD drawings.
+                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Product Catalog</h1>
+                  <p className="text-sm text-qa-muted mt-1">
+                    Manage products, specifications, dimensional tolerances, and CAD blueprints.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowAddProduct(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-semibold shadow-sm transition self-start sm:self-auto"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-4 h-4" />
                   <span>Register Product</span>
                 </button>
               </div>
@@ -1273,9 +1225,9 @@ export function DashboardShell({
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
                 <div>
-                  <h1 className="text-lg font-bold text-qa-navy tracking-tight">Production Orders & Dispatch Clearance</h1>
-                  <p className="text-xs text-qa-muted mt-0.5">
-                    Schedule customer batch orders, track QC milestone clearances, and enforce Final QC dispatch controls.
+                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Production Orders</h1>
+                  <p className="text-sm text-qa-muted mt-1">
+                    Manage customer batch orders, QC gate status, and dispatch schedules.
                   </p>
                 </div>
                 <button
@@ -1285,38 +1237,36 @@ export function DashboardShell({
                     }
                     setShowAddOrder(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-semibold shadow-sm transition self-start sm:self-auto"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Production Order</span>
+                  <Plus className="w-4 h-4" />
+                  <span>New Order</span>
                 </button>
               </div>
 
               {/* Order Stats */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
-                  <div className="text-[11px] font-semibold text-qa-muted uppercase">Active Orders</div>
+                  <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Active Orders</div>
                   <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
                 </div>
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
-                  <div className="text-[11px] font-semibold text-qa-muted uppercase">Pending Inline QC</div>
+                  <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Pending Inline QC</div>
                   <div className="text-2xl font-bold text-amber-600 mt-1">
                     {orders.filter((o) => o.status === "pending_inline_qc").length}
                   </div>
-                  <div className="text-[10px] text-qa-muted mt-0.5">Mandatory First 5 Gate</div>
                 </div>
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
-                  <div className="text-[11px] font-semibold text-qa-muted uppercase">In Production</div>
+                  <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">In Production</div>
                   <div className="text-2xl font-bold text-qa-accent mt-1">
                     {orders.filter((o) => o.status === "in_production").length}
                   </div>
                 </div>
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
-                  <div className="text-[11px] font-semibold text-qa-muted uppercase">Dispatch Clearance</div>
+                  <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Dispatch Clearance</div>
                   <div className="text-2xl font-bold text-qa-success mt-1">
                     {orders.filter((o) => o.status === "dispatch_ready").length}
                   </div>
-                  <div className="text-[10px] text-qa-success mt-0.5">Final QC Cleared</div>
                 </div>
               </div>
 
@@ -1408,50 +1358,35 @@ export function DashboardShell({
             </div>
           )}
 
-          {/* TAB: OVERVIEW, TEAM, COMPANY, FLOORS (Preserved from M1 & M2) */}
+          {/* TAB: OVERVIEW, TEAM, COMPANY, FLOORS */}
           {activeTab === "overview" && (
             <div className="space-y-6">
               <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-qa-success border border-emerald-200">
-                        PostgreSQL RLS FORCED
-                      </span>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-qa-accent border border-blue-200">
-                        Argon2id Session Verified
-                      </span>
-                    </div>
-                    <h1 className="text-xl font-bold text-qa-navy mt-2 tracking-tight">
-                      {company?.name || user?.tenantName || "Enterprise Workspace"}
-                    </h1>
-                    <p className="text-xs text-qa-muted mt-1 max-w-2xl">
-                      Multi-tenant security boundaries are strictly enforced. All database queries execute under restricted database role{" "}
-                      <code className="bg-slate-100 px-1 py-0.5 rounded text-qa-navy font-mono">qa_app_user</code> with session-scoped tenant isolation.
-                    </p>
-                  </div>
+                <div>
+                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">
+                    {company?.name || user?.tenantName || "Enterprise Workspace"}
+                  </h1>
+                  <p className="text-sm text-qa-muted mt-1">
+                    Quality management overview, active production volumes, and facility status.
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-5 border-t border-qa-border">
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Catalog Products</div>
+                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Products</div>
                     <div className="text-2xl font-bold text-qa-navy mt-1">{products.length}</div>
-                    <div className="text-[10px] text-qa-success mt-0.5 font-medium">CAD Versioned</div>
                   </div>
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Production Orders</div>
+                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Orders</div>
                     <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
-                    <div className="text-[10px] text-qa-accent mt-0.5 font-medium">QC Gated</div>
                   </div>
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Factory Floors</div>
+                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Factory Floors</div>
                     <div className="text-2xl font-bold text-qa-navy mt-1">{floors.length}</div>
-                    <div className="text-[10px] text-qa-muted mt-0.5 font-medium">Active Lines</div>
                   </div>
                   <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-[11px] font-semibold text-qa-muted uppercase tracking-wider">Personnel</div>
+                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Team Members</div>
                     <div className="text-2xl font-bold text-qa-navy mt-1">{teamMembers.length}</div>
-                    <div className="text-[10px] text-qa-success mt-0.5 font-medium">RBAC Isolated</div>
                   </div>
                 </div>
               </div>
@@ -1462,16 +1397,16 @@ export function DashboardShell({
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
                 <div>
-                  <h1 className="text-lg font-bold text-qa-navy tracking-tight">Team & Role Management</h1>
-                  <p className="text-xs text-qa-muted mt-0.5">
-                    Provision company personnel, assign factory floors, and manage access privileges.
+                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Team Management</h1>
+                  <p className="text-sm text-qa-muted mt-1">
+                    Manage company personnel, assign factory floors, and configure roles.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowInviteModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-xs font-semibold shadow-sm transition self-start sm:self-auto"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
+                  <UserPlus className="w-4 h-4" />
                   <span>Invite Member</span>
                 </button>
               </div>
@@ -1481,10 +1416,10 @@ export function DashboardShell({
                   <table className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
-                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">User</th>
-                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Role</th>
-                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Assigned Floors</th>
-                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Status</th>
+                        <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">User</th>
+                        <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Role</th>
+                        <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Assigned Floors</th>
+                        <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-qa-border">
@@ -1506,9 +1441,9 @@ export function DashboardShell({
           {activeTab === "company" && (
             <div className="space-y-6">
               <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <h1 className="text-lg font-bold text-qa-navy tracking-tight">Company Profile & QC Watermark</h1>
-                <p className="text-xs text-qa-muted mt-0.5">
-                  Corporate credentials, contact metadata, and automated non-repudiation photo watermarks.
+                <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Company Profile</h1>
+                <p className="text-sm text-qa-muted mt-1">
+                  Organization settings and evidence photo watermark overlay.
                 </p>
                 <div className="mt-4 p-3 bg-slate-900 text-emerald-400 font-mono text-xs rounded-lg">
                   WATERMARK OVERLAY: {company?.watermark_text || "CONFIDENTIAL QA"}
@@ -1521,16 +1456,16 @@ export function DashboardShell({
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
                 <div>
-                  <h1 className="text-lg font-bold text-qa-navy tracking-tight">Factory Floors & Hierarchy</h1>
-                  <p className="text-xs text-qa-muted mt-0.5">
-                    Structure production physical areas, lines, and departmental QC stations.
+                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Factory Floors</h1>
+                  <p className="text-sm text-qa-muted mt-1">
+                    Production areas, lines, and inspection stations.
                   </p>
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {floors.map((fl) => (
                   <div key={fl.id} className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                    <h3 className="font-bold text-qa-navy text-sm">{fl.name} ({fl.code})</h3>
+                    <h3 className="font-semibold text-qa-navy text-base">{fl.name} ({fl.code})</h3>
                     <p className="text-xs text-qa-muted mt-1">{fl.description || "Active production line"}</p>
                   </div>
                 ))}

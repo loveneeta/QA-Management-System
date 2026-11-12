@@ -428,18 +428,11 @@ export function FinalQCModule({
         <div className="absolute right-0 top-0 bottom-0 w-96 bg-gradient-to-l from-qa-accent/10 to-transparent pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5 mb-2">
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
-                <Truck className="w-3.5 h-3.5" />
-                Phase 1 Execution Gate
-              </span>
-              <span className="text-xs text-slate-400 font-mono">Milestone 8 • Final QC & Dispatch</span>
-            </div>
-            <h1 className="text-2xl font-black tracking-tight text-white flex items-center gap-3">
-              <span>Final QC & Quantity-Based Dispatch Clearance</span>
+            <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-3">
+              <span>Final QC & Dispatch Clearance</span>
             </h1>
-            <p className="text-slate-300 text-xs sm:text-sm mt-1 max-w-2xl">
-              Strict PRD 8.4 quantity-based gate: only units physically inspected and cleared in Final QC are eligible for dispatch. Rejections and rework units remain locked from clearance.
+            <p className="text-slate-300 text-sm mt-1 max-w-2xl">
+              Only units inspected and accepted in Final QC are eligible for dispatch. Rejected and rework units remain locked.
             </p>
           </div>
 
@@ -551,7 +544,7 @@ export function FinalQCModule({
           <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex items-start gap-3">
             <Info className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
             <div className="text-xs text-blue-900 space-y-1">
-              <p className="font-bold">Quantity-Based Dispatch Eligibility Rule (PRD 8.4)</p>
+              <p className="font-bold">Dispatch Eligibility Rule</p>
               <p className="text-blue-800">
                 Dispatch clearance is strictly calculated from Final QC <span className="font-semibold text-emerald-800">Accepted Quantity</span>. Units in rework or scrap rejection are permanently blocked from dispatch eligibility until reinspection and separate clearance. Dispatched quantity can never exceed cleared quantity.
               </p>
@@ -1033,7 +1026,7 @@ export function FinalQCModule({
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5 text-xs text-slate-600">
                 <div className="font-bold text-slate-800 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-qa-accent" />
-                  <span>Standard PRD 8.3 Final QC Protocols</span>
+                  <span>Final QC Inspection Criteria</span>
                 </div>
                 <ul className="text-[11px] list-disc list-inside space-y-0.5 text-slate-600">
                   <li>Surface finish, sheen level & color uniformity</li>

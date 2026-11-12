@@ -66,7 +66,7 @@ export function LaunchCenterModule({
   const [signerName, setSignerName] = useState("Eleanor Vance");
   const [signerTitle, setSignerTitle] = useState("Head of Quality & Compliance");
   const [versionTag, setVersionTag] = useState("v1.0.0-PROD");
-  const [notes, setNotes] = useState("All 10 Phase delivery milestones verified. 252/252 tests passed. Ready for deployment.");
+  const [notes, setNotes] = useState("Production release verified. All tests passed. Ready for deployment.");
   const [signing, setSigning] = useState(false);
   const [certificate, setCertificate] = useState<ReleaseCertificate | null>(null);
   const [showCertModal, setShowCertModal] = useState(false);
@@ -155,10 +155,10 @@ export function LaunchCenterModule({
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                <Sparkles className="w-3.5 h-3.5" /> Milestone 10: Production Launch Gate
+                <Sparkles className="w-3.5 h-3.5" /> Production Launch Verification
               </span>
               <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                Next.js 15.5 • PostgreSQL 18
+                System Active
               </span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white">Production Launch & Security Center</h1>
@@ -449,7 +449,7 @@ export function LaunchCenterModule({
                 <div className="text-xs uppercase tracking-widest text-slate-400 font-bold">QA Management System</div>
                 <h2 className="text-xl font-extrabold text-slate-900 mt-1">CERTIFICATE OF PRODUCTION RELEASE</h2>
                 <div className="text-xs text-emerald-600 font-bold mt-1">
-                  10/10 GATES VERIFIED • COMPLIANT WITH TRD 14.2 & PRD 16
+                  SYSTEM VERIFIED • PRODUCTION READY
                 </div>
               </div>
 

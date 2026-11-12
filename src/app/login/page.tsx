@@ -65,14 +65,14 @@ export default function LoginPage() {
             <ShieldCheck className="w-8 h-8 text-qa-accent" />
           </div>
           <h1 className="text-2xl font-bold text-qa-navy tracking-tight">QA Management System</h1>
-          <p className="text-sm text-qa-muted mt-1">Multi-Company Manufacturing Quality Assurance Platform</p>
+          <p className="text-sm text-qa-muted mt-1">Manufacturing Quality Assurance Platform</p>
         </div>
 
         {/* Form Card */}
         <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm p-6 sm:p-8">
           <div className="mb-6 pb-4 border-b border-qa-border">
-            <h2 className="text-lg font-semibold text-qa-navy">Sign In to Tenant Workspace</h2>
-            <p className="text-xs text-qa-muted mt-0.5">Enter your enterprise credentials to access your company</p>
+            <h2 className="text-lg font-semibold text-qa-navy">Sign In</h2>
+            <p className="text-xs text-qa-muted mt-0.5">Enter your credentials to access your workspace</p>
           </div>
 
           {error && (
@@ -150,7 +150,7 @@ export default function LoginPage() {
           {/* Quick Demo Switcher */}
           <div className="mt-6 pt-5 border-t border-qa-border">
             <p className="text-xs font-semibold text-qa-muted uppercase tracking-wider mb-2.5">
-              Quick Test Accounts (Milestone 1 Demo):
+              Demo Accounts:
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <button
@@ -196,7 +196,7 @@ export default function LoginPage() {
         <div className="text-center mt-6 text-xs text-qa-muted space-y-1">
           <div className="flex items-center justify-center gap-1.5 text-qa-success font-medium">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>PostgreSQL RLS Active • Argon2id Hashed • Append-Only Audit</span>
+            <span>Enterprise Quality Assurance Platform</span>
           </div>
           <p>Protected by Enterprise Isolation Controls</p>
         </div>
