@@ -704,6 +704,58 @@ BEFORE INSERT OR UPDATE ON qc_rejections
 FOR EACH ROW
 EXECUTE FUNCTION validate_rejection_tenant_consistency();
 
+-- E3. Midline manual sampling reason trigger
+CREATE OR REPLACE FUNCTION validate_midline_manual_sampling_reason()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.stage = 'midline' AND NEW.sampling_rule_type = 'manual' THEN
+    IF NEW.sampling_reason IS NULL OR TRIM(NEW.sampling_reason) = '' THEN
+      RAISE EXCEPTION 'Mandatory requirement: Manual sampling quantity requires a recorded reason justification.';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_manual_sampling_reason ON qc_inspections;
+CREATE TRIGGER trg_validate_manual_sampling_reason
+BEFORE INSERT OR UPDATE ON qc_inspections
+FOR EACH ROW
+EXECUTE FUNCTION validate_midline_manual_sampling_reason();
+
+-- E4. Cross-tenant consistency trigger for sampling rules & polishing sequences
+CREATE OR REPLACE FUNCTION validate_sampling_tenant_consistency()
+RETURNS TRIGGER AS $$
+DECLARE
+  v_rule_tenant UUID;
+  v_seq_tenant UUID;
+BEGIN
+  IF NEW.sampling_rule_id IS NOT NULL THEN
+    SELECT tenant_id INTO v_rule_tenant FROM qc_sampling_rules WHERE id = NEW.sampling_rule_id;
+    IF v_rule_tenant IS NULL OR v_rule_tenant != NEW.tenant_id THEN
+      RAISE EXCEPTION 'Cross-tenant violation: sampling rule % does not belong to tenant %',
+        NEW.sampling_rule_id, NEW.tenant_id;
+    END IF;
+  END IF;
+
+  IF NEW.polishing_sequence_id IS NOT NULL THEN
+    SELECT tenant_id INTO v_seq_tenant FROM qc_polishing_sequences WHERE id = NEW.polishing_sequence_id;
+    IF v_seq_tenant IS NULL OR v_seq_tenant != NEW.tenant_id THEN
+      RAISE EXCEPTION 'Cross-tenant violation: polishing sequence % does not belong to tenant %',
+        NEW.polishing_sequence_id, NEW.tenant_id;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_sampling_tenant ON qc_inspections;
+CREATE TRIGGER trg_validate_sampling_tenant
+BEFORE INSERT OR UPDATE ON qc_inspections
+FOR EACH ROW
+EXECUTE FUNCTION validate_sampling_tenant_consistency();
+
 -- E. Rework events immutability trigger
 CREATE OR REPLACE FUNCTION prevent_rework_event_mutation()
 RETURNS TRIGGER AS $$
