@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import path from "path";
 import fs from "fs/promises";
-import { saveTenantFile } from "@/lib/storage";
+import { saveTenantFile, deleteTenantFile } from "@/lib/storage";
 
 export interface EvidenceUploadParams {
   tenantId: string;
@@ -106,22 +106,34 @@ export async function processAndSaveEvidence(
 
   const subfolder = `evidence/${params.inspectionId}`;
 
-  const [origStored, wmStored] = await Promise.all([
-    saveTenantFile({
+  let origStored;
+  let wmStored;
+  try {
+    origStored = await saveTenantFile({
       tenantId: params.tenantId,
       subfolder,
       fileName: origFileName,
       buffer: origBuffer,
       mimeType,
-    }),
-    saveTenantFile({
+    });
+    wmStored = await saveTenantFile({
       tenantId: params.tenantId,
       subfolder,
       fileName: wmFileName,
       buffer: wmBuffer,
       mimeType,
-    }),
-  ]);
+    });
+  } catch (storageErr) {
+    // Atomic rollback to prevent orphaned storage objects
+    if (origStored) {
+      await deleteTenantFile({
+        tenantId: params.tenantId,
+        subfolder,
+        fileName: origFileName,
+      }).catch(() => {});
+    }
+    throw storageErr;
+  }
 
   return {
     id: evidenceId,

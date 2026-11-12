@@ -19,9 +19,9 @@ The QA Management System is built for multi-tenant, high-assurance manufacturing
                                       │
                ┌──────────────────────┼──────────────────────┐
                ▼                      ▼                      ▼
-      [ PostgreSQL 18 ]     [ Shared Rate Limiting ]   [ Private Storage ]
-   (RLS, WORM Triggers,      (rate_limit_entries table   (HMAC-SHA256 Encrypted
-    Tenant Context Txns)       Atomic UPSERT Engine)      Private Evidence Files)
+      [ PostgreSQL 18 ]     [ Shared Rate Limiting ]   [ Private Cloud Storage ]
+   (RLS, WORM Triggers,      (rate_limit_entries table    (AWS S3 / Cloudflare R2
+    Tenant Context Txns)       Atomic UPSERT Engine)      Private Evidence Vault)
 ```
 
 ---
@@ -32,7 +32,8 @@ The QA Management System is built for multi-tenant, high-assurance manufacturing
 - **Database**: PostgreSQL 18+ (managed service such as AWS RDS, GCP Cloud SQL, or hardened self-hosted cluster).
   - Extensions required: `uuid-ossp`, `pgcrypto`.
   - Max Connections: Set to accommodate total connection pools across app instances (e.g. `max_connections = 200`).
-- **Storage**: Non-public persistent block/object storage mounted for private evidence files. Zero direct web server public access.
+- **Private Object Storage**: AWS S3 or Cloudflare R2 bucket with private ACL (public access strictly blocked). Zero public URLs.
+- **Reverse Proxy**: NGINX / Cloudflare / AWS ALB with TLS 1.3, HTTP/2, and strict CSP headers.
 
 ---
 
@@ -55,11 +56,48 @@ The system enforces strict role segregation at the PostgreSQL level:
 
 ---
 
-## 4. Environment Variables Checklist
+## 4. Persistent Cloud Storage Setup (AWS S3 & Cloudflare R2)
 
-Ensure all variables in `docs/ENVIRONMENT_CONFIG.md` are populated before initiating deployment.
-- High-entropy cryptographic keys (minimum 64 hex characters) must be generated using `crypto.randomBytes(32).toString('hex')`.
-- Hardcoded fallback secrets are prohibited and will block release sign-off.
+### AWS S3 Configuration
+1. Create a private S3 bucket (e.g. `noblecrafts-qa-evidence-prod`).
+2. Enable Default Encryption (`AES256` or `aws:kms`).
+3. Enable "Block all public access".
+4. Create an IAM policy for the application role with least-privilege actions:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+         "Resource": "arn:aws:s3:::noblecrafts-qa-evidence-prod/*"
+       }
+     ]
+   }
+   ```
+5. Configure environment variables:
+   ```env
+   STORAGE_PROVIDER=s3
+   S3_BUCKET=noblecrafts-qa-evidence-prod
+   S3_REGION=us-east-1
+   S3_ACCESS_KEY_ID=AKIA...
+   S3_SECRET_ACCESS_KEY=...
+   ```
+
+### Cloudflare R2 Configuration
+1. In Cloudflare Dashboard, create an R2 bucket (e.g. `noblecrafts-qa-evidence-prod`).
+2. Generate an API token with `Object Read & Write` permissions.
+3. Configure environment variables:
+   ```env
+   STORAGE_PROVIDER=r2
+   R2_BUCKET=noblecrafts-qa-evidence-prod
+   R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+   R2_ACCESS_KEY_ID=<access-key-id>
+   R2_SECRET_ACCESS_KEY=<secret-access-key>
+   ```
+
+> [!IMPORTANT]
+> The system enforces a **fail-closed security guardrail** in production: If `NODE_ENV === "production"` and no cloud storage credentials are configured (or if `STORAGE_PROVIDER` is set to `local`), the application immediately raises a `SECURITY_VIOLATION` exception. Ephemeral local storage is strictly prohibited in production.
 
 ---
 
@@ -69,7 +107,7 @@ Ensure all variables in `docs/ENVIRONMENT_CONFIG.md` are populated before initia
 ```bash
 git clone https://github.com/loveneeta/QA-Management-System.git
 cd QA-Management-System
-git checkout feature/m11-production-verification
+git checkout feature/m12-production-readiness
 ```
 
 ### Step 2: Install Locked Dependencies
@@ -107,7 +145,7 @@ pm2 start npm --name "qa-management-system" -i max -- run start
 
 ## 6. Post-Deployment Verification
 
-1. **Liveness Probe**: `curl -f http://localhost:3000/api/health` -> HTTP 200
-2. **Readiness Probe**: `curl -f http://localhost:3000/api/ready` -> HTTP 200 (database latency < 500ms)
-3. **Security Status**: Query `/api/system/security-status` as authorized QA Manager / Admin to verify all 10 release criteria pass.
+1. **Liveness Probe**: `curl -f https://qa.domain.com/api/health` -> HTTP 200
+2. **Readiness Probe**: `curl -f https://qa.domain.com/api/ready` -> HTTP 200 (database latency < 500ms)
+3. **Security Status**: Query `/api/system/security-status` as authorized QA Manager / Admin to verify all release criteria pass.
 4. **Digital Release Sign-Off**: Execute `/api/system/release-signoff` to mint the immutable cryptographic deployment certificate.

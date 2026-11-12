@@ -5,6 +5,8 @@ import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 import { processAndSaveEvidence } from "@/lib/evidence";
+import { deleteTenantFile } from "@/lib/storage";
+import path from "path";
 
 const uploadEvidenceSchema = z.object({
   inspectionId: z.string().uuid(),
@@ -134,66 +136,84 @@ export async function POST(req: NextRequest) {
         cameraMetadata,
       });
 
-      // 4. Insert into qc_evidence under RLS
-      const insertRes = await client.query(
-        `INSERT INTO qc_evidence (
-          id, tenant_id, inspection_id, order_id, order_item_id, piece_number,
-          defect_id, inspection_item_id, evidence_type, original_file_path,
-          watermarked_file_path, file_name, file_size_bytes, mime_type,
-          sha256_original, sha256_watermarked, device_captured_at, server_received_at,
-          created_by, watermark_text_burned, metadata
-        ) VALUES (
-          $1, $2, $3, $4, $5, $6,
-          $7, $8, $9, $10,
-          $11, $12, $13, $14,
-          $15, $16, $17, $18,
-          $19, $20, $21
-        ) RETURNING *`,
-        [
-          stored.id,
+      // 4. Insert into qc_evidence under RLS & record audit log (with rollback protection)
+      let evidence;
+      try {
+        const insertRes = await client.query(
+          `INSERT INTO qc_evidence (
+            id, tenant_id, inspection_id, order_id, order_item_id, piece_number,
+            defect_id, inspection_item_id, evidence_type, original_file_path,
+            watermarked_file_path, file_name, file_size_bytes, mime_type,
+            sha256_original, sha256_watermarked, device_captured_at, server_received_at,
+            created_by, watermark_text_burned, metadata
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10,
+            $11, $12, $13, $14,
+            $15, $16, $17, $18,
+            $19, $20, $21
+          ) RETURNING *`,
+          [
+            stored.id,
+            tenantId,
+            inspectionId,
+            insp.order_id,
+            insp.order_item_id,
+            pieceNumber || null,
+            defectId || null,
+            inspectionItemId || null,
+            evidenceType,
+            stored.originalFilePath,
+            stored.watermarkedFilePath,
+            stored.fileName,
+            stored.fileSizeBytes,
+            stored.mimeType,
+            stored.sha256Original,
+            stored.sha256Watermarked,
+            stored.deviceCapturedAt,
+            stored.serverReceivedAt,
+            session.user.userId,
+            stored.watermarkTextBurned,
+            JSON.stringify(cameraMetadata || {}),
+          ]
+        );
+
+        evidence = insertRes.rows[0];
+
+        // 5. Append-only Audit Log
+        await recordAuditEvent({
           tenantId,
-          inspectionId,
-          insp.order_id,
-          insp.order_item_id,
-          pieceNumber || null,
-          defectId || null,
-          inspectionItemId || null,
-          evidenceType,
-          stored.originalFilePath,
-          stored.watermarkedFilePath,
-          stored.fileName,
-          stored.fileSizeBytes,
-          stored.mimeType,
-          stored.sha256Original,
-          stored.sha256Watermarked,
-          stored.deviceCapturedAt,
-          stored.serverReceivedAt,
-          session.user.userId,
-          stored.watermarkTextBurned,
-          JSON.stringify(cameraMetadata || {}),
-        ]
-      );
-
-      const evidence = insertRes.rows[0];
-
-      // 5. Append-only Audit Log
-      await recordAuditEvent({
-        tenantId,
-        userId: session.user.userId,
-        actorRole: session.user.roleId,
-        action: "EVIDENCE_CAPTURED",
-        entityType: "qc_evidence",
-        entityId: evidence.id,
-        changes: {
-          inspectionId,
-          pieceNumber,
-          defectId,
-          evidenceType,
-          sha256Original: stored.sha256Original,
-          serverReceivedAt: stored.serverReceivedAt.toISOString(),
-        },
-        ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1",
-      });
+          userId: session.user.userId,
+          actorRole: session.user.roleId,
+          action: "EVIDENCE_CAPTURED",
+          entityType: "qc_evidence",
+          entityId: evidence.id,
+          changes: {
+            inspectionId,
+            pieceNumber,
+            defectId,
+            evidenceType,
+            sha256Original: stored.sha256Original,
+            serverReceivedAt: stored.serverReceivedAt.toISOString(),
+          },
+          ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1",
+        });
+      } catch (dbErr) {
+        // Rollback uploaded files to prevent orphaned storage objects
+        await Promise.all([
+          deleteTenantFile({
+            tenantId,
+            subfolder: `evidence/${inspectionId}`,
+            fileName: path.basename(stored.originalFilePath),
+          }).catch(() => {}),
+          deleteTenantFile({
+            tenantId,
+            subfolder: `evidence/${inspectionId}`,
+            fileName: path.basename(stored.watermarkedFilePath),
+          }).catch(() => {}),
+        ]);
+        throw dbErr;
+      }
 
       return { evidence };
     }

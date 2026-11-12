@@ -18,10 +18,12 @@
     "test:m7": "tsx tests/m7_midline_qc.test.ts",
     "test:m8": "tsx tests/m8_final_qc_dispatch.test.ts",
     "test:m9": "tsx tests/m9_dashboard_reporting.test.ts",
-    "test": "tsx tests/m1_security.test.ts && tsx tests/m2_company_user.test.ts && tsx tests/m3_products_orders_cad.test.ts && tsx tests/m4_inline_qc.test.ts && tsx tests/m5_camera_evidence.test.ts && tsx tests/m6_rework.test.ts && tsx tests/m7_midline_qc.test.ts && tsx tests/m8_final_qc_dispatch.test.ts && tsx tests/m9_dashboard_reporting.test.ts && tsx tests/m10_security_performance_launch.test.ts && tsx tests/m11_dispatch_verification.test.ts && tsx tests/m11_reporting_verification.test.ts && tsx tests/m12_manufacturing_stages.test.ts",
+    "test": "tsx tests/m1_security.test.ts && tsx tests/m2_company_user.test.ts && tsx tests/m3_products_orders_cad.test.ts && tsx tests/m4_inline_qc.test.ts && tsx tests/m5_camera_evidence.test.ts && tsx tests/m6_rework.test.ts && tsx tests/m7_midline_qc.test.ts && tsx tests/m8_final_qc_dispatch.test.ts && tsx tests/m9_dashboard_reporting.test.ts && tsx tests/m10_security_performance_launch.test.ts && tsx tests/m11_dispatch_verification.test.ts && tsx tests/m11_reporting_verification.test.ts && tsx tests/m12_manufacturing_stages.test.ts && tsx tests/m12_storage_provider.test.ts",
     "test:m10": "tsx tests/m10_security_performance_launch.test.ts",
     "test:m11": "tsx tests/m11_dispatch_verification.test.ts && tsx tests/m11_reporting_verification.test.ts",
-    "test:m12": "tsx tests/m12_manufacturing_stages.test.ts"
+    "test:m12": "tsx tests/m12_manufacturing_stages.test.ts && tsx tests/m12_storage_provider.test.ts",
+    "test:m12:stages": "tsx tests/m12_manufacturing_stages.test.ts",
+    "test:m12:storage": "tsx tests/m12_storage_provider.test.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "2.2.2",
