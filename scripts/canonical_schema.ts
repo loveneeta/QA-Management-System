@@ -233,13 +233,14 @@ CREATE TABLE IF NOT EXISTS production_order_items (
   order_id UUID NOT NULL REFERENCES production_orders(id) ON DELETE CASCADE,
   product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
   ordered_quantity INT NOT NULL CHECK (ordered_quantity > 0),
-  batch_number VARCHAR(100) NOT NULL,
+  batch_number VARCHAR(100),
   status VARCHAR(30) NOT NULL DEFAULT 'pending',
   final_qc_cleared_quantity INTEGER NOT NULL DEFAULT 0 CHECK (final_qc_cleared_quantity >= 0),
   dispatched_quantity INTEGER NOT NULL DEFAULT 0 CHECK (dispatched_quantity >= 0),
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE production_order_items ALTER COLUMN batch_number DROP NOT NULL;
 ALTER TABLE production_order_items ADD COLUMN IF NOT EXISTS final_qc_cleared_quantity INTEGER NOT NULL DEFAULT 0 CHECK (final_qc_cleared_quantity >= 0);
 ALTER TABLE production_order_items ADD COLUMN IF NOT EXISTS dispatched_quantity INTEGER NOT NULL DEFAULT 0 CHECK (dispatched_quantity >= 0);
 
