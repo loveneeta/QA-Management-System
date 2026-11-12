@@ -457,13 +457,21 @@ CREATE TABLE IF NOT EXISTS qc_rejections (
   order_item_id UUID NOT NULL REFERENCES production_order_items(id),
   product_id UUID NOT NULL REFERENCES products(id),
   piece_number INTEGER,
-  rejected_quantity INTEGER NOT NULL CHECK (rejected_quantity >= 1),
-  defect_category VARCHAR(100) NOT NULL,
-  defect_description TEXT NOT NULL,
-  disposition VARCHAR(50) NOT NULL DEFAULT 'quarantine' CHECK (
-    disposition IN ('quarantine', 'scrap', 'vendor_return', 'concession')
+  quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+  rejected_quantity INTEGER NOT NULL DEFAULT 1 CHECK (rejected_quantity >= 1),
+  reason TEXT NOT NULL DEFAULT '',
+  defect_category VARCHAR(100),
+  defect_description TEXT,
+  severity VARCHAR(20) NOT NULL DEFAULT 'critical',
+  disposition_status VARCHAR(50) NOT NULL DEFAULT 'pending_disposition' CHECK (
+    disposition_status IN (
+      'pending_disposition', 'scrap', 'return_to_vendor', 'downgrade', 'authorized_disposition'
+    )
   ),
+  disposition VARCHAR(50) DEFAULT 'quarantine',
   disposition_notes TEXT,
+  dispositioned_by UUID REFERENCES users(id),
+  dispositioned_at TIMESTAMPTZ,
   disposition_by UUID REFERENCES users(id),
   disposition_date TIMESTAMPTZ,
   quarantine_location VARCHAR(100),
@@ -471,6 +479,13 @@ CREATE TABLE IF NOT EXISTS qc_rejections (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_tenant_rejection_number UNIQUE (tenant_id, rejection_number)
 );
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1);
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS severity VARCHAR(20) NOT NULL DEFAULT 'critical';
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS disposition_status VARCHAR(50) NOT NULL DEFAULT 'pending_disposition';
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS disposition_notes TEXT;
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS dispositioned_by UUID REFERENCES users(id);
+ALTER TABLE qc_rejections ADD COLUMN IF NOT EXISTS dispositioned_at TIMESTAMPTZ;
 
 -- 27. QC Evidence Master
 CREATE TABLE IF NOT EXISTS qc_evidence (
@@ -638,6 +653,56 @@ CREATE TRIGGER trg_validate_inspection_quantity_invariant
   BEFORE INSERT OR UPDATE ON qc_inspections
   FOR EACH ROW
   EXECUTE FUNCTION validate_inspection_quantity_invariant();
+
+-- E1. Rework cross-tenant consistency trigger
+CREATE OR REPLACE FUNCTION validate_rework_tenant_consistency()
+RETURNS TRIGGER AS $$
+DECLARE
+  v_inspection_tenant UUID;
+BEGIN
+  SELECT tenant_id INTO v_inspection_tenant
+  FROM qc_inspections
+  WHERE id = NEW.original_inspection_id;
+
+  IF v_inspection_tenant IS NULL OR v_inspection_tenant != NEW.tenant_id THEN
+    RAISE EXCEPTION 'Cross-tenant violation: original inspection % does not belong to tenant %',
+      NEW.original_inspection_id, NEW.tenant_id;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_rework_tenant ON rework_orders;
+CREATE TRIGGER trg_validate_rework_tenant
+BEFORE INSERT OR UPDATE ON rework_orders
+FOR EACH ROW
+EXECUTE FUNCTION validate_rework_tenant_consistency();
+
+-- E2. Rejection cross-tenant consistency trigger
+CREATE OR REPLACE FUNCTION validate_rejection_tenant_consistency()
+RETURNS TRIGGER AS $$
+DECLARE
+  v_inspection_tenant UUID;
+BEGIN
+  SELECT tenant_id INTO v_inspection_tenant
+  FROM qc_inspections
+  WHERE id = NEW.inspection_id;
+
+  IF v_inspection_tenant IS NULL OR v_inspection_tenant != NEW.tenant_id THEN
+    RAISE EXCEPTION 'Cross-tenant violation: inspection % does not belong to tenant %',
+      NEW.inspection_id, NEW.tenant_id;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_rejection_tenant ON qc_rejections;
+CREATE TRIGGER trg_validate_rejection_tenant
+BEFORE INSERT OR UPDATE ON qc_rejections
+FOR EACH ROW
+EXECUTE FUNCTION validate_rejection_tenant_consistency();
 
 -- E. Rework events immutability trigger
 CREATE OR REPLACE FUNCTION prevent_rework_event_mutation()
