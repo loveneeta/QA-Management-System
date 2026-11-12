@@ -1,0 +1,79 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, Test & Security Verification
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: 1. Install locked dependencies
+        run: npm ci
+
+      - name: 2. Linting verification
+        run: npm run lint
+
+      - name: 3. TypeScript static type checking
+        run: npx tsc --noEmit
+
+      - name: 4. Production build
+        run: npm run build
+        env:
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: 1
+
+      - name: 5. Initialize test database schema
+        run: npm run db:setup
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          DATABASE_PORT: 5432
+          PG_SUPERUSER: postgres
+          PG_SUPERUSER_PASSWORD: postgres
+
+      - name: 6. Automated regression test suite
+        run: npm test
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          DATABASE_PORT: 5432
+          PG_SUPERUSER: postgres
+          PG_SUPERUSER_PASSWORD: postgres
+          SESSION_SIGNING_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          SESSION_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+      - name: 7. Dependency & Security checks
+        run: npm audit --audit-level=critical
