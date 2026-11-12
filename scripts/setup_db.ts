@@ -5,11 +5,17 @@ const { Client } = pg;
 async function main() {
   console.log("=== Setting up PostgreSQL 18 for QA Management System ===");
 
+  const host = process.env.PGHOST || "127.0.0.1";
+  const port = parseInt(process.env.PGPORT || process.env.DATABASE_PORT || "5434", 10);
+  const superuser = process.env.PG_SUPERUSER || "postgres";
+  const superuserPassword = process.env.PG_SUPERUSER_PASSWORD || "";
+
   // 1. Connect as superuser to 'postgres'
   const superuserClient = new Client({
-    host: "127.0.0.1",
-    port: 5433,
-    user: "postgres",
+    host,
+    port,
+    user: superuser,
+    ...(superuserPassword ? { password: superuserPassword } : {}),
     database: "postgres",
   });
   await superuserClient.connect();
@@ -48,9 +54,10 @@ async function main() {
 
   // 2. Connect as superuser to 'qa_management' to create extensions and grant privileges
   const superuserDbClient = new Client({
-    host: "127.0.0.1",
-    port: 5433,
-    user: "postgres",
+    host,
+    port,
+    user: superuser,
+    ...(superuserPassword ? { password: superuserPassword } : {}),
     database: "qa_management",
   });
   await superuserDbClient.connect();
@@ -62,8 +69,8 @@ async function main() {
   // 3. Connect to qa_management as qa_admin to create schema and tables
   console.log("Connecting to 'qa_management' as qa_admin...");
   const adminClient = new Client({
-    host: "127.0.0.1",
-    port: 5433,
+    host,
+    port,
     user: "qa_admin",
     password: "qa_admin_local_pw_2026",
     database: "qa_management",

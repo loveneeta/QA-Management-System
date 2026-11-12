@@ -57,6 +57,11 @@ export async function runDisasterRecoveryDrill(): Promise<DisasterRecoveryDrillR
   const host = process.env.PGHOST || "127.0.0.1";
   const port = parseInt(process.env.PGPORT || process.env.DATABASE_PORT || "5434", 10);
   const user = process.env.PGUSER || "qa_admin";
+  if (process.env.NODE_ENV === "production" && !process.env.PGPASSWORD) {
+    throw new Error(
+      "SECURITY_VIOLATION: PGPASSWORD environment variable is required in production for disaster recovery drills."
+    );
+  }
   const password = process.env.PGPASSWORD || "qa_admin_local_pw_2026";
   const sourceDb = process.env.PGDATABASE || "qa_management";
 
@@ -248,7 +253,7 @@ export async function runDisasterRecoveryDrill(): Promise<DisasterRecoveryDrillR
       representativeQueryPassed &&
       triggersVerified.length > 0;
 
-    return {
+    const drillResult: DisasterRecoveryDrillResult = {
       success: drillPassed,
       dumpSizeBytes,
       dumpDurationMs,
@@ -262,6 +267,16 @@ export async function runDisasterRecoveryDrill(): Promise<DisasterRecoveryDrillR
       representativeQueryPassed,
       details: `Genuine backup and restore drill succeeded. Dump generated in ${dumpDurationMs}ms (${dumpSizeBytes} bytes) and restored to isolated database ${tempDbName} in ${restoreDurationMs}ms. 17/17 core table counts matched live database, RLS policies verified active, and WORM audit immutability trigger verified functional.`,
     };
+
+    try {
+      const manifestPath = path.join(process.cwd(), "backups", "dr_manifest.json");
+      fs.writeFileSync(manifestPath, JSON.stringify({ ...drillResult, executedAt: new Date().toISOString() }, null, 2));
+      console.log(`[DR Drill] Saved verified recovery manifest to ${manifestPath}`);
+    } catch (manifestErr) {
+      console.warn(`[DR Drill] Could not write manifest file:`, manifestErr);
+    }
+
+    return drillResult;
   } finally {
     // -------------------------------------------------------------
     // STEP 5: Safe Cleanup of Temporary Database and Backup Dump

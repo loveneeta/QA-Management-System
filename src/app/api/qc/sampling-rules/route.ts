@@ -6,7 +6,7 @@ import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 
 const createSamplingRuleSchema = z.object({
-  stage: z.enum(["midline", "final"]).default("midline"),
+  stage: z.enum(["raw_material", "component", "white_goods", "inline", "midline", "final"]).default("midline"),
   name: z.string().min(1),
   ruleType: z.enum(["fixed_quantity", "percentage", "batch", "milestone", "manual"]),
   fixedQuantity: z.number().int().min(1).optional(),

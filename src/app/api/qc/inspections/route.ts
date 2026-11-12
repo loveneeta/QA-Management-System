@@ -6,7 +6,7 @@ import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 
 const createInspectionSchema = z.object({
-  stage: z.enum(["inline", "midline", "final"]).default("inline"),
+  stage: z.enum(["raw_material", "component", "white_goods", "inline", "midline", "final"]).default("inline"),
   orderId: z.string().uuid(),
   orderItemId: z.string().uuid(),
   floorId: z.string().uuid().optional(),
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const stage = searchParams.get("stage") || "inline";
+  const stage = searchParams.get("stage");
   const status = searchParams.get("status");
 
   const inspections = await withTenantContext(
@@ -66,13 +66,21 @@ export async function GET(req: NextRequest) {
         LEFT JOIN factory_floors ff ON ff.id = qi.floor_id AND ff.tenant_id = qi.tenant_id
         LEFT JOIN qc_defects qd ON qd.inspection_id = qi.id AND qd.tenant_id = qi.tenant_id
         LEFT JOIN qc_sampling_rules sr ON sr.id = qi.sampling_rule_id AND sr.tenant_id = qi.tenant_id
-        WHERE qi.tenant_id = $1 AND qi.stage = $2
+        WHERE qi.tenant_id = $1
       `;
-      const params: unknown[] = [session.user.tenantId, stage];
+      const params: unknown[] = [session.user.tenantId];
+
+      if (stage && stage !== "ALL") {
+        params.push(stage);
+        query += ` AND qi.stage = $${params.length}`;
+      } else if (!stage) {
+        params.push("inline");
+        query += ` AND qi.stage = $${params.length}`;
+      }
 
       if (status) {
-        query += ` AND qi.status = $3`;
         params.push(status);
+        query += ` AND qi.status = $${params.length}`;
       }
 
       query += `
@@ -193,6 +201,29 @@ export async function POST(req: NextRequest) {
 
         if (stage === "inline") {
           effectiveQty = 5; // Strict First-5 Rule
+        } else if (stage === "raw_material" || stage === "component" || stage === "white_goods") {
+          // Upstream Manufacturing QC (Raw Material, Component & White Goods)
+          if (inputQty) {
+            effectiveQty = inputQty;
+          } else if (samplingRuleId) {
+            const ruleRes = await client.query(
+              `SELECT * FROM qc_sampling_rules WHERE id = $1 AND tenant_id = $2`,
+              [samplingRuleId, session.user.tenantId]
+            );
+            if (ruleRes.rows.length > 0) {
+              const rule = ruleRes.rows[0];
+              ruleType = rule.rule_type;
+              if (rule.rule_type === "fixed_quantity" && rule.fixed_quantity) {
+                effectiveQty = rule.fixed_quantity;
+              } else if (rule.rule_type === "percentage" && rule.percentage) {
+                effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * Number(rule.percentage)) / 100));
+              } else if (rule.rule_type === "batch" && rule.batch_sample_size) {
+                effectiveQty = rule.batch_sample_size;
+              }
+            }
+          } else {
+            effectiveQty = inputQty || 5;
+          }
         } else if (stage === "midline") {
           // Midline Configurable Sampling (PRD 7.3)
           if (samplingRuleId) {
@@ -252,8 +283,26 @@ export async function POST(req: NextRequest) {
           [session.user.tenantId]
         );
         const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
-        const prefix = stage === "midline" ? "QC-MID" : stage === "final" ? "QC-FIN" : "QC-INL";
+        const prefixMap: Record<string, string> = {
+          raw_material: "QC-RAW",
+          component: "QC-CMP",
+          white_goods: "QC-WHG",
+          inline: "QC-INL",
+          midline: "QC-MID",
+          final: "QC-FIN",
+        };
+        const prefix = prefixMap[stage] || "QC-INL";
         const inspectionNumber = `${prefix}-${new Date().getFullYear()}-${seq}`;
+
+        const stageNameMap: Record<string, string> = {
+          raw_material: "Raw Material QC",
+          component: "Component QC",
+          white_goods: "White Goods QC",
+          inline: "Inline QC",
+          midline: "Midline QC",
+          final: "Final QC",
+        };
+        const stageLabel = stageNameMap[stage] || "QC Inspection";
 
         // 5. Create inspection header
         const inspRes = await client.query(
@@ -288,7 +337,7 @@ export async function POST(req: NextRequest) {
             samplingReason || null,
             productionProgressPct || (stage === "midline" ? 50 : null),
             polishingSequenceId || null,
-            notes || `${stage === "midline" ? "Midline QC" : "Inline QC"} for ${itemData.sku} (${itemData.order_number})`,
+            notes || `${stageLabel} for ${itemData.sku} (${itemData.order_number})`,
           ]
         );
         const createdInsp = inspRes.rows[0];

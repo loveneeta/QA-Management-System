@@ -520,16 +520,32 @@ export function ReportingModule({
                     <td className="px-4 py-3 font-bold text-slate-800 flex items-center gap-2">
                       <span
                         className={`w-2.5 h-2.5 rounded-full ${
-                          sm.stage === "inline"
+                          sm.stage === "raw_material"
+                            ? "bg-amber-500"
+                            : sm.stage === "component"
+                            ? "bg-cyan-500"
+                            : sm.stage === "white_goods"
+                            ? "bg-indigo-500"
+                            : sm.stage === "inline"
                             ? "bg-emerald-500"
                             : sm.stage === "midline"
                             ? "bg-blue-500"
                             : "bg-purple-500"
                         }`}
                       />
-                      <span className="capitalize">{sm.stage} QC</span>
+                      <span className="capitalize">{sm.stage.replace(/_/g, " ")} QC</span>
                       <span className="text-[10px] font-mono text-slate-400">
-                        {sm.stage === "inline" ? "(First-5)" : sm.stage === "midline" ? "(Sampling)" : "(Dispatch Gate)"}
+                        {sm.stage === "raw_material"
+                          ? "(Receiving)"
+                          : sm.stage === "component"
+                          ? "(Sub-Assembly)"
+                          : sm.stage === "white_goods"
+                          ? "(Pre-Inline)"
+                          : sm.stage === "inline"
+                          ? "(First-5)"
+                          : sm.stage === "midline"
+                          ? "(Sampling)"
+                          : "(Dispatch Gate)"}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-center font-bold text-slate-700">{sm.inspectionsCount}</td>
@@ -698,6 +714,9 @@ export function ReportingModule({
               className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white font-medium text-slate-700"
             >
               <option value="ALL">All Stages</option>
+              <option value="raw_material">Raw Material QC</option>
+              <option value="component">Component QC</option>
+              <option value="white_goods">White Goods QC</option>
               <option value="inline">Inline QC</option>
               <option value="midline">Midline QC</option>
               <option value="final">Final QC</option>
@@ -754,14 +773,20 @@ export function ReportingModule({
                     <td className="px-4 py-3">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          insp.stage === "inline"
+                          insp.stage === "raw_material"
+                            ? "bg-amber-100 text-amber-800"
+                            : insp.stage === "component"
+                            ? "bg-cyan-100 text-cyan-800"
+                            : insp.stage === "white_goods"
+                            ? "bg-indigo-100 text-indigo-800"
+                            : insp.stage === "inline"
                             ? "bg-emerald-100 text-emerald-800"
                             : insp.stage === "midline"
                             ? "bg-blue-100 text-blue-800"
                             : "bg-purple-100 text-purple-800"
                         }`}
                       >
-                        {insp.stage}
+                        {insp.stage.replace(/_/g, " ")}
                       </span>
                     </td>
                     <td className="px-4 py-3">

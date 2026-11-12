@@ -6,13 +6,21 @@ const { Pool } = pg;
 
 const port = process.env.PGPORT || process.env.DATABASE_PORT || "5434";
 
-const appUrl =
-  process.env.DATABASE_APP_URL ||
-  `postgresql://qa_app_user:qa_app_local_pw_2026@127.0.0.1:${port}/qa_management`;
+const isProd = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
+const isBuildPhase = process.env.NEXT_PHASE?.includes("build");
 
-const adminUrl =
-  process.env.DATABASE_ADMIN_URL ||
-  `postgresql://qa_admin:qa_admin_local_pw_2026@127.0.0.1:${port}/qa_management`;
+function resolveDbUrl(envUrl: string | undefined, defaultUser: string, defaultPw: string): string {
+  if (envUrl) return envUrl;
+  if (isProd && !isBuildPhase) {
+    throw new Error(
+      `SECURITY_VIOLATION: Database connection string for ${defaultUser} is not configured in production. Hard-coded fallback credentials are strictly prohibited.`
+    );
+  }
+  return `postgresql://${defaultUser}:${defaultPw}@127.0.0.1:${port}/qa_management`;
+}
+
+const appUrl = resolveDbUrl(process.env.DATABASE_APP_URL, "qa_app_user", "qa_app_local_pw_2026");
+const adminUrl = resolveDbUrl(process.env.DATABASE_ADMIN_URL, "qa_admin", "qa_admin_local_pw_2026");
 
 export const appPool = new Pool({
   connectionString: appUrl,

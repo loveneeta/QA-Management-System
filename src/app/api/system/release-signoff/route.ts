@@ -3,6 +3,19 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { appPool } from "@/db";
 import { getProductionSigningKey } from "@/lib/security/envValidator";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+
+function resolveActualCommitSha(): string {
+  if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA;
+  if (process.env.GIT_COMMIT_SHA) return process.env.GIT_COMMIT_SHA;
+  try {
+    const { execSync } = require("child_process");
+    const sha = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+    if (sha && sha.length >= 7) return sha;
+  } catch {}
+  return process.env.NODE_ENV === "production" ? "UNVERIFIED_BUILD_SHA" : "DEV_LOCAL_HEAD";
+}
 
 export async function POST(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -57,7 +70,46 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Gate 3: Check override or fail flags if submitted
+      // Gate 3: Disaster Recovery Evidence Verification
+      const drManifestPath = path.join(process.cwd(), "backups", "dr_manifest.json");
+      if (!fs.existsSync(drManifestPath)) {
+        return NextResponse.json(
+          { error: "Release authorization blocked: Disaster recovery verification drill has not been executed." },
+          { status: 412 }
+        );
+      }
+      try {
+        const manifest = JSON.parse(fs.readFileSync(drManifestPath, "utf8"));
+        if (!manifest.success) {
+          return NextResponse.json(
+            { error: "Release authorization blocked: Disaster recovery drill reported failure." },
+            { status: 412 }
+          );
+        }
+      } catch {
+        return NextResponse.json(
+          { error: "Release authorization blocked: Invalid disaster recovery manifest." },
+          { status: 412 }
+        );
+      }
+
+      // Gate 4: Row-Level Security verification on critical tables
+      const rlsCheck = await client.query(`
+        SELECT count(*)::int as rls_count 
+        FROM pg_class c 
+        JOIN pg_namespace n ON n.oid = c.relnamespace 
+        WHERE n.nspname = 'public' 
+          AND c.relname IN ('companies', 'products', 'production_orders', 'qc_inspections', 'rework_orders', 'qc_evidence', 'audit_logs', 'qc_dispatch_clearances')
+          AND c.relrowsecurity = true;
+      `);
+      if (rlsCheck.rows[0].rls_count < 8) {
+        return NextResponse.json(
+          { error: "Release authorization blocked: Row-level security is not active across all critical tables." },
+          { status: 412 }
+        );
+      }
+
+      // Gate 5: Check override or fail flags if submitted
       if (gatesOverride && gatesOverride.hasFailedGates) {
         return NextResponse.json(
           { error: "Release authorization blocked: Critical readiness gates failed" },
@@ -72,7 +124,14 @@ export async function POST(req: NextRequest) {
 
     const timestamp = new Date().toISOString();
     const releaseId = `REL-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-    const commitSha = process.env.GIT_COMMIT_SHA || "45e18f4715c18068139463a6ca192281535d997e";
+    const commitSha = resolveActualCommitSha();
+
+    if (process.env.NODE_ENV === "production" && (commitSha === "UNVERIFIED_BUILD_SHA" || commitSha.length < 7)) {
+      return NextResponse.json(
+        { error: "Release authorization blocked: Valid Git commit SHA could not be verified in production environment." },
+        { status: 412 }
+      );
+    }
 
     const certificatePayload = {
       releaseId,
