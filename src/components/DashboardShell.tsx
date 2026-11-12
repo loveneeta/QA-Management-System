@@ -323,11 +323,15 @@ export function DashboardShell({
     try {
       const res = await fetch("/api/auth/me");
       if (!res.ok) {
-        if (typeof window !== "undefined") {
-          window.location.href = "/login";
-        } else {
-          router.push("/login");
+        if (res.status === 401) {
+          if (typeof window !== "undefined") {
+            window.location.href = "/login";
+          } else {
+            router.push("/login");
+          }
+          return;
         }
+        showToast("error", "Failed to retrieve user session. Please check connection.");
         return;
       }
       const data = await res.json();
@@ -398,12 +402,9 @@ export function DashboardShell({
         const ordData = await ordRes.json();
         setOrders(ordData.orders || []);
       }
-    } catch {
-      if (typeof window !== "undefined") {
-        window.location.href = "/login";
-      } else {
-        router.push("/login");
-      }
+    } catch (err) {
+      console.error("Dashboard data load error:", err);
+      showToast("error", "Network error while loading workspace data.");
     } finally {
       setLoading(false);
     }
@@ -411,12 +412,6 @@ export function DashboardShell({
 
   useEffect(() => {
     loadData();
-    const timeout = setTimeout(() => {
-      if (typeof window !== "undefined") {
-        window.location.href = "/login";
-      }
-    }, 4000);
-    return () => clearTimeout(timeout);
   }, []);
 
   const handleLogout = async () => {
