@@ -323,7 +323,11 @@ export function DashboardShell({
     try {
       const res = await fetch("/api/auth/me");
       if (!res.ok) {
-        router.push("/login");
+        if (typeof window !== "undefined") {
+          window.location.href = "/login";
+        } else {
+          router.push("/login");
+        }
         return;
       }
       const data = await res.json();
@@ -395,7 +399,11 @@ export function DashboardShell({
         setOrders(ordData.orders || []);
       }
     } catch {
-      router.push("/login");
+      if (typeof window !== "undefined") {
+        window.location.href = "/login";
+      } else {
+        router.push("/login");
+      }
     } finally {
       setLoading(false);
     }
@@ -407,8 +415,12 @@ export function DashboardShell({
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    } else {
+      router.push("/login");
+      router.refresh();
+    }
   };
 
   const handleSwitchTenant = async (targetTenantId: string) => {
@@ -620,7 +632,7 @@ export function DashboardShell({
       <div className="min-h-screen bg-qa-bg flex items-center justify-center">
         <div className="flex items-center gap-3 text-qa-navy font-medium">
           <RefreshCw className="w-5 h-5 animate-spin text-qa-accent" />
-          <span>Loading secure enterprise workspace...</span>
+          <span>Loading workspace...</span>
         </div>
       </div>
     );

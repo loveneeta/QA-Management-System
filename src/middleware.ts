@@ -111,7 +111,28 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  // Non-API pages get security headers
+  // Non-API pages get route protection and security headers
+  const hasSessionCookie = request.cookies.has("qa_session");
+  const isLoginPage = pathname === "/login";
+
+  if (!hasSessionCookie && !isLoginPage) {
+    const loginUrl = new URL("/login", request.url);
+    const redirectResponse = NextResponse.redirect(loginUrl);
+    for (const header of SECURITY_HEADERS) {
+      redirectResponse.headers.set(header.key, header.value);
+    }
+    return redirectResponse;
+  }
+
+  if (hasSessionCookie && isLoginPage) {
+    const homeUrl = new URL("/", request.url);
+    const redirectResponse = NextResponse.redirect(homeUrl);
+    for (const header of SECURITY_HEADERS) {
+      redirectResponse.headers.set(header.key, header.value);
+    }
+    return redirectResponse;
+  }
+
   const response = NextResponse.next();
   for (const header of SECURITY_HEADERS) {
     response.headers.set(header.key, header.value);
