@@ -456,3 +456,14 @@ export const rateLimitEntries = pgTable("rate_limit_entries", {
   windowStartMs: bigint("window_start_ms", { mode: "number" }).notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
+
+// 30. Live Messages (Neon Realtime - Table with primary key, RLS disabled for Realtime engine)
+export const liveMessages = pgTable("live_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  channel: varchar("channel", { length: 100 }).notNull(),
+  content: text("content").notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export type LiveMessage = typeof liveMessages.$inferSelect;
+export type NewLiveMessage = typeof liveMessages.$inferInsert;
+

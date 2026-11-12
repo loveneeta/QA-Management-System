@@ -31,7 +31,7 @@ export const SECURITY_HEADERS = [
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
-      "connect-src 'self'",
+      "connect-src 'self' https://*.neon.tech wss://*.neon.tech",
       "frame-ancestors 'none'",
       "object-src 'none'",
       "base-uri 'self'",
