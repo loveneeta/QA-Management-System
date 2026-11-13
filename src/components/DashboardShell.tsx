@@ -1863,7 +1863,7 @@ export function DashboardShell({
       {/* MODAL: ADD ORDER */}
       {showAddOrder && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-lg w-full p-5 space-y-4">
+          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-qa-border pb-3">
               <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
                 <Package className="w-4 h-4 text-qa-accent" />
@@ -1898,7 +1898,7 @@ export function DashboardShell({
                   <select
                     value={orderCustId}
                     onChange={(e) => setOrderCustId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold"
+                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold truncate"
                   >
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -1937,9 +1937,9 @@ export function DashboardShell({
               {/* Order Items Section */}
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Order Line Items</label>
-                <div className="space-y-2 p-2 bg-qa-bg rounded-lg border border-qa-border">
+                <div className="space-y-2 p-3 bg-qa-bg rounded-lg border border-qa-border overflow-hidden">
                   {orderItemsInput.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
+                    <div key={idx} className="flex items-center gap-2 w-full min-w-0">
                       <select
                         value={item.productId}
                         onChange={(e) => {
@@ -1947,7 +1947,7 @@ export function DashboardShell({
                           updated[idx].productId = e.target.value;
                           setOrderItemsInput(updated);
                         }}
-                        className="flex-1 px-2 py-1.5 bg-white border border-qa-border rounded font-semibold text-xs"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-qa-border rounded font-semibold text-xs truncate"
                       >
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
@@ -1965,12 +1965,14 @@ export function DashboardShell({
                           setOrderItemsInput(updated);
                         }}
                         placeholder="Qty"
-                        className="w-20 px-2 py-1.5 bg-white border border-qa-border rounded font-mono text-xs"
+                        className="w-20 shrink-0 px-2 py-1.5 bg-white border border-qa-border rounded font-mono text-xs text-center"
                       />
                       <button
                         type="button"
+                        disabled={orderItemsInput.length <= 1}
                         onClick={() => setOrderItemsInput(orderItemsInput.filter((_, i) => i !== idx))}
-                        className="text-qa-danger p-1 hover:bg-slate-200 rounded"
+                        className="shrink-0 p-1.5 text-qa-danger hover:bg-red-50 rounded transition disabled:opacity-30 disabled:cursor-not-allowed"
+                        title={orderItemsInput.length <= 1 ? "At least one item required" : "Remove line item"}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
