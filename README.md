@@ -1,68 +1,59 @@
 # QA Management System
 
-> Multi-Company Online Quality Assurance Platform for Furniture & Handicrafts Manufacturing.
+Multi-company quality assurance and manufacturing execution workflows for furniture and handicraft manufacturing.
 
-## Overview & Architecture
-- **Framework:** Next.js 15.5.29, React 19.0.0, TypeScript 5.7.2
-- **Styling:** Tailwind CSS 3.4.17 with Design Style Guide v1.1 tokens
-- **Database:** PostgreSQL 18 with Row-Level Security (RLS) forced across all tenant tables
-- **Query Layer:** Drizzle ORM 0.45.4 + `pg` client
-- **Authentication & Security:** Argon2id (`@node-rs/argon2`), HttpOnly Secure Cookie Sessions, TOTP MFA (`otplib`), WORM append-only audit trail.
-- **Production Status:** Milestone 11 Independent Production Verification Complete & Certified.
+## Stack
 
----
+- Next.js 15 / React 19 / TypeScript
+- PostgreSQL with forced Row-Level Security (RLS)
+- Drizzle ORM and PostgreSQL connection pooling
+- Argon2id password hashing, HTTP-only sessions, TOTP MFA
+- Private evidence storage via S3-compatible storage (AWS S3 / Cloudflare R2)
 
-## Security & Architectural Controls
-1. **Multi-Tenant Row-Level Security (RLS):** 24 database tables enforce `FORCE ROW LEVEL SECURITY`. Application role `qa_app_user` operates under `NOSUPERUSER` and `NOBYPASSRLS`.
-2. **Transaction-Local Isolation:** `withTenantContext(...)` uses `SELECT set_config('app.tenant_id', $1, true)`.
-3. **Connection Pool Reuse Safety:** Database context variables reset upon client release; zero cross-tenant residual leakage.
-4. **Append-Only Audit Trail:** Database trigger unconditionally blocks `UPDATE` and `DELETE` on `audit_logs`.
-5. **Shared Atomic Rate Limiting:** PostgreSQL-backed sliding-window rate limiting protects multi-instance deployments against brute-force and DDoS.
-6. **Strict CSRF & Security Headers:** Enforces Origin/Referer matching on cookie-authenticated mutation endpoints, alongside strict CSP, HSTS, and X-Frame-Options.
-7. **Private Storage Vault:** Inspection evidence photos are isolated outside web root with SHA-256 tamper verification.
-8. **Automated Quantity Gating:** Database triggers ensure dispatch shipments never exceed approved Final QC clearances.
+## Production posture
 
----
+This repository is configured to avoid embedding production database credentials or creating default demo users. Production runtime configuration must be supplied by the deployment environment. Production evidence storage requires an explicitly configured private S3/R2 provider. The demo seeder is retired and does not write data.
 
-## Quick Start & Verification
+**The application is not production-ready solely because it builds.** External infrastructure, secure first-administrator provisioning, backup/restore, monitoring, and regression verification must be completed in the target environment before real business data is entered.
 
-### 1. Install Locked Dependencies
-```bash
-npm ci
-```
+## Development
 
-### 2. Environment Configuration
-Configure `.env.local` with PostgreSQL credentials and production secrets:
-```bash
-cp .env.example .env.local
-```
+1. Install the locked dependencies:
 
-### 3. Setup Database Schema & RLS
-```bash
-npm run db:setup
-```
+   ```bash
+   npm ci
+   ```
 
-### 4. Run Verification Pipeline
-```bash
-# Static Analysis & Type Checking
-npm run lint
-npx tsc --noEmit
+2. Configure `.env.local` with a dedicated development PostgreSQL instance, test-only secrets, and local storage.
 
-# Production Build
-npm run build
+3. Start the app:
 
-# End-to-End Automated Test Suites (M1 through M11)
-npm test
+   ```bash
+   npm run dev
+   ```
 
-# Run Disaster Recovery Backup & Restore Drill
-npx tsx scripts/db_backup_restore_drill.ts
-```
+4. Run checks:
 
----
+   ```bash
+   npm run lint
+   npx tsc --noEmit
+   npm test
+   npm run build
+   ```
 
-## Production Documentation
-- [Production Deployment Guide](docs/PRODUCTION_DEPLOYMENT.md)
-- [Environment Configuration Guide](docs/ENVIRONMENT_CONFIG.md)
-- [Database Backup & Disaster Recovery Guide](docs/DISASTER_RECOVERY.md)
-- [Incident Response Guide](docs/INCIDENT_RESPONSE.md)
-- [Release Acceptance & Production Verification Report](docs/RELEASE_ACCEPTANCE_REPORT.md)
+Use disposable test databases for automated suites. Do not point tests or local seeders at production.
+
+## Production deployment
+
+Read [Production Release Setup](docs/PRODUCTION_RELEASE_SETUP.md) before deploying. It covers required environment variables, database role requirements, first tenant/admin provisioning, storage configuration, migration safety, and release verification.
+
+Additional operational documents:
+
+- [Production Deployment](docs/PRODUCTION_DEPLOYMENT.md)
+- [Environment Configuration](docs/ENVIRONMENT_CONFIG.md)
+- [Disaster Recovery](docs/DISASTER_RECOVERY.md)
+- [Incident Response](docs/INCIDENT_RESPONSE.md)
+
+## Security reporting
+
+Do not publish credentials, customer information, production records, or evidence files in issues. Report suspected vulnerabilities privately to repository maintainers.
