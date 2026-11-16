@@ -6,8 +6,8 @@ import { ShieldCheck, Lock, Mail, Key, AlertCircle, ArrowRight, CheckCircle2 } f
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("senior.mgmt@noblecrafts.com");
-  const [password, setPassword] = useState("SeniorMgmt2026!");
+  const [email, setEmail] = useState("senior.qa@noblecrafts.com");
+  const [password, setPassword] = useState("SeniorQA2026!");
   const [mfaCode, setMfaCode] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,18 +155,20 @@ export default function LoginPage() {
             {/* Senior Management Tester Highlight Card */}
             <button
               type="button"
-              onClick={() => fillQuickAccount("senior.mgmt@noblecrafts.com", "SeniorMgmt2026!")}
-              className="w-full mb-2 p-2.5 border-2 border-indigo-400 rounded-lg bg-indigo-50/60 hover:bg-indigo-100/70 text-left transition flex items-center justify-between"
+              onClick={() => fillQuickAccount("senior.qa@noblecrafts.com", "SeniorQA2026!")}
+              className="w-full mb-2 p-2.5 border-2 border-emerald-500 rounded-lg bg-emerald-50/70 hover:bg-emerald-100 text-left transition flex items-center justify-between"
             >
               <div>
-                <div className="font-bold text-indigo-950 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                  Senior QA Director (Management Walkthrough)
+                <div className="font-bold text-emerald-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  Senior QA Director (Safe Live UAT Mode)
                 </div>
-                <div className="text-xs text-indigo-800 font-medium">Noble Art & Craft • Full Approvals, Rework & Reports</div>
+                <div className="text-xs text-emerald-800 font-medium">
+                  Noble Art & Craft — UAT Simulation Lab • Zero Commercial Contamination
+                </div>
               </div>
-              <span className="text-[10px] font-bold bg-indigo-600 text-white px-2 py-0.5 rounded shadow-sm">
-                PRIMARY
+              <span className="text-[10px] font-bold bg-emerald-600 text-white px-2 py-0.5 rounded shadow-sm">
+                SAFE UAT
               </span>
             </button>
 

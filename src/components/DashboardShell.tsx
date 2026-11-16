@@ -727,6 +727,43 @@ export function DashboardShell({
         </div>
       </header>
 
+      {/* UAT Safe Mode Banner */}
+      {(company?.code === "NOBLE_UAT" || user?.tenantName?.includes("UAT")) && (
+        <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-950 px-4 py-2 text-xs font-medium flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="bg-amber-500 text-slate-900 font-bold px-1.5 py-0.5 rounded text-[10px] tracking-wider uppercase">
+              🧪 Safe Live UAT Mode
+            </span>
+            <span>
+              <strong>UAT Simulation Lab Active.</strong> All inspections, defect records, and approvals are strictly isolated from commercial production.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              if (confirm("Reset UAT Simulation Environment to clean baseline test records?")) {
+                try {
+                  const res = await fetch("/api/system/uat/cleanup", { method: "POST" });
+                  if (res.ok) {
+                    showToast("success", "UAT Environment reset to clean baseline.");
+                    await loadData();
+                  } else {
+                    const data = await res.json();
+                    showToast("error", data.error || "Failed to reset UAT environment.");
+                  }
+                } catch {
+                  showToast("error", "Network error during UAT reset.");
+                }
+              }
+            }}
+            className="text-xs font-bold text-amber-900 hover:text-black underline flex items-center gap-1 cursor-pointer bg-amber-100 hover:bg-amber-200 px-2 py-1 rounded border border-amber-300 transition"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Test Data</span>
+          </button>
+        </div>
+      )}
+
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div className="md:hidden bg-qa-navy text-white border-b border-slate-700 px-4 py-3 space-y-2">
