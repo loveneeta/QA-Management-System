@@ -5,45 +5,51 @@ import * as schema from "./schema";
 const { Pool } = pg;
 
 const port = process.env.PGPORT || process.env.DATABASE_PORT || "5434";
-
 const isProd = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
-const isServerless = process.env.VERCEL === "1" || !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.LAMBDA_TASK_ROOT;
-const isBuildPhase = process.env.NEXT_PHASE?.includes("build");
+const isServerless =
+  process.env.VERCEL === "1" ||
+  !!process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  !!process.env.LAMBDA_TASK_ROOT;
+const isBuildPhase = process.env.NEXT_PHASE?.includes("build") ?? false;
 
-const NEON_DEFAULT_POOLED_URL =
-  "postgresql://neondb_owner:npg_zR2n3qYEtCyu@ep-noisy-block-aoc6sl3j-pooler.c-2.ap-southeast-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require";
-const NEON_DEFAULT_DIRECT_URL =
-  "postgresql://neondb_owner:npg_zR2n3qYEtCyu@ep-noisy-block-aoc6sl3j.c-2.ap-southeast-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require";
-
-function resolveDbUrl(
-  envUrl: string | undefined,
-  defaultUser: string,
-  defaultPw: string,
-  fallbackProdUrl?: string
+function requiredDatabaseUrl(
+  explicitUrl: string | undefined,
+  localUser: string,
+  localPassword: string,
+  label: string
 ): string {
-  if (envUrl) return envUrl;
-  if ((isProd || isServerless) && fallbackProdUrl) {
-    return fallbackProdUrl;
+  if (explicitUrl?.trim()) return explicitUrl.trim();
+
+  // A Next.js build may import server modules without opening a database connection.
+  // Runtime production/serverless execution must never silently connect using defaults.
+  if (isProd || isServerless) {
+    if (isBuildPhase) {
+      return "postgresql://build-placeholder:build-placeholder@127.0.0.1:5432/build_placeholder";
+    }
+    throw new Error(
+      `SECURITY_CONFIGURATION_ERROR: ${label} is missing. Configure a dedicated least-privilege PostgreSQL URL in the deployment environment.`
+    );
   }
-  return `postgresql://${defaultUser}:${defaultPw}@127.0.0.1:${port}/qa_management`;
+
+  return `postgresql://${encodeURIComponent(localUser)}:${encodeURIComponent(localPassword)}@127.0.0.1:${port}/qa_management`;
 }
 
-// Prefer Neon/Vercel environment variables when present, otherwise fallback to explicit APP/ADMIN or production defaults
-const appUrl = resolveDbUrl(
-  process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.DATABASE_APP_URL,
+const appUrl = requiredDatabaseUrl(
+  process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL ||
+    process.env.DATABASE_APP_URL,
   "qa_app_user",
   "qa_app_local_pw_2026",
-  NEON_DEFAULT_POOLED_URL
+  "DATABASE_APP_URL (or DATABASE_URL/POSTGRES_URL)"
 );
-const adminUrl = resolveDbUrl(
+
+const adminUrl = requiredDatabaseUrl(
   process.env.DATABASE_URL_UNPOOLED ||
     process.env.POSTGRES_URL_NON_POOLING ||
-    process.env.DATABASE_ADMIN_URL ||
-    process.env.DATABASE_URL ||
-    process.env.POSTGRES_URL,
+    process.env.DATABASE_ADMIN_URL,
   "qa_admin",
   "qa_admin_local_pw_2026",
-  NEON_DEFAULT_DIRECT_URL
+  "DATABASE_ADMIN_URL (or DATABASE_URL_UNPOOLED/POSTGRES_URL_NON_POOLING)"
 );
 
 const isNeonApp = appUrl.includes("neon.tech") || appUrl.includes("sslmode=require");
@@ -75,18 +81,19 @@ export interface TenantContext {
 
 /**
  * Execute a unit of work inside a tenant-isolated transaction.
- * Strictly injects 'app.tenant_id' and 'app.user_id' transaction-locally using set_config(..., true).
- * Enforces reset on connection release to ensure zero connection-pool leakage.
+ * Tenant settings are transaction-local and reset before the pooled client is released.
  */
 export async function withTenantContext<T>(
   context: TenantContext,
   fn: (client: pg.PoolClient) => Promise<T>
 ): Promise<T> {
   const client = await appPool.connect();
+  let transactionStarted = false;
+
   try {
     await client.query("BEGIN;");
+    transactionStarted = true;
 
-    // Transaction-local parameters (third arg 'true' makes it transaction-local, equivalent to SET LOCAL)
     await client.query("SELECT set_config('app.tenant_id', $1, true);", [context.tenantId]);
     if (context.userId) {
       await client.query("SELECT set_config('app.user_id', $1, true);", [context.userId]);
@@ -96,20 +103,24 @@ export async function withTenantContext<T>(
     ]);
 
     const result = await fn(client);
-
     await client.query("COMMIT;");
+    transactionStarted = false;
     return result;
   } catch (error) {
-    await client.query("ROLLBACK;");
+    if (transactionStarted) {
+      await client.query("ROLLBACK;").catch(() => undefined);
+    }
     throw error;
   } finally {
-    // Explicit defense-in-depth: Reset context variables before returning client to the pool
+    // Restore a known-safe session state before returning a connection to the pool.
     try {
       await client.query(
         "SELECT set_config('app.tenant_id', '', false), set_config('app.user_id', '', false), set_config('app.is_super_admin', 'false', false);"
       );
     } catch {
-      // Ignore reset error on closed client
+      // A broken connection is discarded by pg when release receives an error.
+      client.release(new Error("Unable to reset tenant context on pooled database connection."));
+      return;
     }
     client.release();
   }
