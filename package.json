@@ -9,6 +9,7 @@
     "start": "next start -p 3000",
     "lint": "next lint",
     "db:setup": "tsx scripts/setup_db.ts",
+    "db:seed-demo": "tsx scripts/seed_demo.ts",
     "test:security": "tsx tests/m1_security.test.ts",
     "test:m2": "tsx tests/m2_company_user.test.ts",
     "test:m3": "tsx tests/m3_products_orders_cad.test.ts",
