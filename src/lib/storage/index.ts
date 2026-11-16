@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import os from "os";
 import crypto from "crypto";
 
 export interface StoredFileMetadata {
@@ -45,7 +46,8 @@ export interface IStorageProvider {
 // 1. Local Disk Storage Provider (Dev / Test / Self-Hosted)
 // ---------------------------------------------------------------------------
 
-const LOCAL_STORAGE_ROOT = path.join(process.cwd(), "storage");
+const isServerless = process.env.VERCEL === "1" || !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.LAMBDA_TASK_ROOT;
+const LOCAL_STORAGE_ROOT = isServerless ? path.join(os.tmpdir(), "storage") : path.join(process.cwd(), "storage");
 
 export class LocalStorageProvider implements IStorageProvider {
   readonly providerType = "local" as const;
