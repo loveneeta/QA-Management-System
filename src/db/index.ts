@@ -14,9 +14,21 @@ function resolveDbUrl(envUrl: string | undefined, defaultUser: string, defaultPw
   return `postgresql://${defaultUser}:${defaultPw}@127.0.0.1:${port}/qa_management`;
 }
 
-// Prefer Neon environment variables when present, otherwise fallback to explicit APP/ADMIN or local defaults
-const appUrl = resolveDbUrl(process.env.DATABASE_URL || process.env.DATABASE_APP_URL, "qa_app_user", "qa_app_local_pw_2026");
-const adminUrl = resolveDbUrl(process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_ADMIN_URL || process.env.DATABASE_URL, "qa_admin", "qa_admin_local_pw_2026");
+// Prefer Neon/Vercel environment variables when present, otherwise fallback to explicit APP/ADMIN or local defaults
+const appUrl = resolveDbUrl(
+  process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.DATABASE_APP_URL,
+  "qa_app_user",
+  "qa_app_local_pw_2026"
+);
+const adminUrl = resolveDbUrl(
+  process.env.DATABASE_URL_UNPOOLED ||
+    process.env.POSTGRES_URL_NON_POOLING ||
+    process.env.DATABASE_ADMIN_URL ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL,
+  "qa_admin",
+  "qa_admin_local_pw_2026"
+);
 
 const isNeonApp = appUrl.includes("neon.tech") || appUrl.includes("sslmode=require");
 const isNeonAdmin = adminUrl.includes("neon.tech") || adminUrl.includes("sslmode=require");
