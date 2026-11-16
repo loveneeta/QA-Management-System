@@ -460,12 +460,20 @@ export function getStorageProvider(): IStorageProvider {
 
   // FAIL-CLOSED SECURITY CHECK FOR PRODUCTION:
   // Ephemeral local storage is strictly prohibited in production.
-  if (process.env.NODE_ENV === "production") {
-    if (providerType === "local" || (!isCloudConfigured && providerType !== "s3" && providerType !== "r2")) {
+  const isProduction = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
+  if (isProduction) {
+    if (providerType !== "s3" && providerType !== "r2") {
       throw new Error(
-        "SECURITY_VIOLATION: Ephemeral local storage is strictly prohibited in production environments. " +
-        "Configure S3CompatibleStorageProvider using valid AWS S3 or Cloudflare R2 credentials (S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY)."
+        "SECURITY_CONFIGURATION_ERROR: Production requires STORAGE_PROVIDER=s3 or STORAGE_PROVIDER=r2. Local and implicit storage are disabled."
       );
+    }
+    if (!isCloudConfigured) {
+      throw new Error(
+        "STORAGE_CONFIG_ERROR: Production object storage credentials are incomplete. Configure bucket, access key, and secret key."
+      );
+    }
+    if (providerType === "r2" && !endpoint) {
+      throw new Error("STORAGE_CONFIG_ERROR: R2_ENDPOINT is required for Cloudflare R2.");
     }
   }
 
@@ -485,7 +493,10 @@ export function getStorageProvider(): IStorageProvider {
     });
   }
 
-  // Development, test, and self-hosted environments default to LocalStorageProvider
+  // Local storage is permitted only outside production.
+  if (isProduction) {
+    throw new Error("SECURITY_CONFIGURATION_ERROR: Refusing non-persistent local storage in production.");
+  }
   return new LocalStorageProvider();
 }
 
@@ -513,12 +524,7 @@ export async function getTenantFile(params: {
   const res = await provider.getFile(params);
   if (res) return res;
 
-  // Backward compatibility: If cloud provider didn't find file, check local storage
-  if (provider.providerType !== "local") {
-    const localFallback = new LocalStorageProvider();
-    return localFallback.getFile(params);
-  }
-
+  // Do not read a second, untracked copy from local disk when cloud storage is active.
   return null;
 }
 
