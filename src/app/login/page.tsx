@@ -6,8 +6,8 @@ import { ShieldCheck, Lock, Mail, Key, AlertCircle, ArrowRight, CheckCircle2 } f
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@noblecrafts.com");
-  const [password, setPassword] = useState("Password123!");
+  const [email, setEmail] = useState("senior.mgmt@noblecrafts.com");
+  const [password, setPassword] = useState("SeniorMgmt2026!");
   const [mfaCode, setMfaCode] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,8 +150,26 @@ export default function LoginPage() {
           {/* Quick Demo Switcher */}
           <div className="mt-6 pt-5 border-t border-qa-border">
             <p className="text-xs font-semibold text-qa-muted uppercase tracking-wider mb-2.5">
-              Demo Accounts:
+              Instant 1-Click Test Accounts:
             </p>
+            {/* Senior Management Tester Highlight Card */}
+            <button
+              type="button"
+              onClick={() => fillQuickAccount("senior.mgmt@noblecrafts.com", "SeniorMgmt2026!")}
+              className="w-full mb-2 p-2.5 border-2 border-indigo-400 rounded-lg bg-indigo-50/60 hover:bg-indigo-100/70 text-left transition flex items-center justify-between"
+            >
+              <div>
+                <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                  Senior QA Director (Management Walkthrough)
+                </div>
+                <div className="text-xs text-indigo-800 font-medium">Noble Art & Craft • Full Approvals, Rework & Reports</div>
+              </div>
+              <span className="text-[10px] font-bold bg-indigo-600 text-white px-2 py-0.5 rounded shadow-sm">
+                PRIMARY
+              </span>
+            </button>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <button
                 type="button"
