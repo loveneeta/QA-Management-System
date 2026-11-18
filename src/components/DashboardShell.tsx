@@ -301,6 +301,8 @@ export function DashboardShell({
   const [dwgNumber, setDwgNumber] = useState("");
   const [dwgTitle, setDwgTitle] = useState("");
   const [dwgVersion, setDwgVersion] = useState("v1.0");
+  const [selectedCadFile, setSelectedCadFile] = useState<File | null>(null);
+  const [cadFileBase64, setCadFileBase64] = useState<string>("");
   const [uploadingDrawing, setUploadingDrawing] = useState(false);
 
   // Add Order Modal
@@ -449,6 +451,9 @@ export function DashboardShell({
   // Open CAD drawer for product
   const openCadDrawer = async (product: ProductItem) => {
     setSelectedProductForCad(product);
+    setShowUploadDrawing(false);
+    setSelectedCadFile(null);
+    setCadFileBase64("");
     setLoadingDrawings(true);
     try {
       const res = await fetch(`/api/products/${product.id}/drawings`);
@@ -516,10 +521,16 @@ export function DashboardShell({
     setUploadingDrawing(true);
 
     try {
-      // Mocked PDF binary buffer encoded as base64
-      const mockDrawingBuffer = Buffer.from(
-        `%PDF-1.4 Mock Blueprint for ${selectedProductForCad.sku} Version ${dwgVersion} with Verified Checksum`
-      ).toString("base64");
+      let filePayloadBase64 = cadFileBase64;
+      let finalFileName = selectedCadFile ? selectedCadFile.name : `${dwgNumber}-${dwgVersion}.pdf`;
+      let finalMimeType = selectedCadFile ? (selectedCadFile.type || "application/pdf") : "application/pdf";
+
+      if (!filePayloadBase64) {
+        // Fallback for simulation if no file picked
+        filePayloadBase64 = Buffer.from(
+          `%PDF-1.4 Blueprint for ${selectedProductForCad.sku} Version ${dwgVersion} with Verified Checksum`
+        ).toString("base64");
+      }
 
       const res = await fetch(`/api/products/${selectedProductForCad.id}/drawings`, {
         method: "POST",
@@ -528,13 +539,15 @@ export function DashboardShell({
           drawingNumber: dwgNumber,
           title: dwgTitle,
           version: dwgVersion,
-          fileName: `${dwgNumber}-${dwgVersion}.pdf`,
-          mimeType: "application/pdf",
-          fileBase64: mockDrawingBuffer,
+          fileName: finalFileName,
+          mimeType: finalMimeType,
+          fileBase64: filePayloadBase64,
           metadata: {
             approvedBy: user?.fullName || "QA Team",
-            sheetCount: 2,
-            scale: "1:20",
+            sheetCount: 1,
+            originalSize: selectedCadFile ? selectedCadFile.size : 1024,
+            originalName: selectedCadFile ? selectedCadFile.name : finalFileName,
+            uploadedAt: new Date().toISOString(),
           },
         }),
       });
@@ -548,6 +561,8 @@ export function DashboardShell({
       setShowUploadDrawing(false);
       setDwgNumber("");
       setDwgTitle("");
+      setSelectedCadFile(null);
+      setCadFileBase64("");
       showToast("success", `CAD Drawing ${dwgVersion} uploaded and SHA-256 hashed.`);
 
       // Refresh drawings
@@ -561,6 +576,36 @@ export function DashboardShell({
       showToast("error", "Error uploading CAD drawing.");
     } finally {
       setUploadingDrawing(false);
+    }
+  };
+
+  // Update Company Profile Settings
+  const handleSaveCompanySettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCompany(true);
+    try {
+      const res = await fetch("/api/company", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: companyName,
+          watermarkText: companyWatermark,
+          address: companyAddress,
+          phone: companyPhone,
+          email: companyEmail,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast("error", data.error || "Failed to update company settings");
+        return;
+      }
+      setCompany(data.company);
+      showToast("success", "Company profile and watermark settings updated.");
+    } catch {
+      showToast("error", "Error saving company profile.");
+    } finally {
+      setSavingCompany(false);
     }
   };
 
@@ -1494,14 +1539,164 @@ export function DashboardShell({
 
           {activeTab === "company" && (
             <div className="space-y-6">
+              {/* Header */}
               <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Company Profile</h1>
-                <p className="text-sm text-qa-muted mt-1">
-                  Organization settings and evidence photo watermark overlay.
-                </p>
-                <div className="mt-4 p-3 bg-slate-900 text-emerald-400 font-mono text-xs rounded-lg">
-                  WATERMARK OVERLAY: {company?.watermark_text || "CONFIDENTIAL QA"}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Company Profile & Legal Entity</h1>
+                    <p className="text-sm text-qa-muted mt-1">
+                      Organization identity, manufacturing facility details, and evidence photo watermark compliance.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 bg-blue-50 border border-blue-200 text-qa-accent text-xs font-mono font-bold rounded-lg">
+                      TENANT: {company?.code || "DEFAULT"}
+                    </span>
+                  </div>
                 </div>
+              </div>
+
+              {/* Legal Non-Repudiation Watermark Card */}
+              <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm space-y-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-qa-accent" />
+                      <h2 className="text-base font-bold text-qa-navy">Evidence Photo Watermark Overlay</h2>
+                    </div>
+                    <p className="text-xs text-qa-muted mt-1">
+                      Every inspection photograph captured via device camera (Inline QC, Midline QC, Final QC) is burned with this permanent cryptographic watermark overlay for audit non-repudiation.
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded">
+                    ISO 9001 / Non-Repudiation Active
+                  </span>
+                </div>
+
+                <div className="p-4 bg-slate-900 rounded-lg border border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-inner">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-0.5">
+                      Burned Watermark Text
+                    </span>
+                    <span className="font-mono font-bold text-sm text-emerald-400 tracking-wide">
+                      {company?.watermark_text || "CONFIDENTIAL QA - NO COMMERCIAL VALUE"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 flex items-center gap-1.5 bg-slate-800/80 px-3 py-1.5 rounded border border-slate-700">
+                    <Lock className="w-3.5 h-3.5 text-qa-accent" />
+                    <span>Applied server-side to photo buffers</span>
+                  </div>
+                </div>
+
+                {user?.roleId !== "COMPANY_ADMIN" && !user?.isSuperAdmin && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2.5 text-xs text-amber-900">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold">Segregation of Duties Notice: </span>
+                      As {user?.roleId || "QA Staff"}, you have view-only access to company profile and legal watermarks. Only Company Administrators can modify watermark text or organization credentials to prevent evidence tampering.
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Organization Metadata / Settings Form */}
+              <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-qa-border">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-5 h-5 text-qa-navy" />
+                    <h2 className="text-base font-bold text-qa-navy">Manufacturing Entity Details</h2>
+                  </div>
+                  <span className="text-xs text-qa-muted">
+                    {user?.roleId === "COMPANY_ADMIN" || user?.isSuperAdmin ? "Editable by Company Admin" : "Official Master Record"}
+                  </span>
+                </div>
+
+                {user?.roleId === "COMPANY_ADMIN" || user?.isSuperAdmin ? (
+                  <form onSubmit={handleSaveCompanySettings} className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="font-semibold text-qa-navy block mb-1">Company Legal Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={companyName}
+                        onChange={(e) => setCompanyName(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-qa-border rounded-lg text-sm text-qa-navy"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-qa-navy block mb-1">Evidence Watermark Text</label>
+                      <input
+                        type="text"
+                        required
+                        value={companyWatermark}
+                        onChange={(e) => setCompanyWatermark(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-qa-border rounded-lg text-sm font-mono text-qa-navy"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-qa-navy block mb-1">Official QA Email</label>
+                      <input
+                        type="email"
+                        value={companyEmail}
+                        onChange={(e) => setCompanyEmail(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-qa-border rounded-lg text-sm text-qa-navy"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-qa-navy block mb-1">Contact Phone</label>
+                      <input
+                        type="text"
+                        value={companyPhone}
+                        onChange={(e) => setCompanyPhone(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-qa-border rounded-lg text-sm text-qa-navy"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="font-semibold text-qa-navy block mb-1">Plant / Factory Physical Address</label>
+                      <input
+                        type="text"
+                        value={companyAddress}
+                        onChange={(e) => setCompanyAddress(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-qa-border rounded-lg text-sm text-qa-navy"
+                      />
+                    </div>
+                    <div className="md:col-span-2 pt-2 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingCompany}
+                        className="px-5 py-2 bg-qa-navy hover:bg-slate-800 text-white font-bold rounded-lg shadow-sm flex items-center gap-2 transition"
+                      >
+                        {savingCompany && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{savingCompany ? "Saving Settings..." : "Save Company Profile"}</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-qa-muted block text-[11px] mb-0.5">Company Legal Name</span>
+                      <span className="font-bold text-sm text-qa-navy">{company?.name || "Noble Art & Craft House"}</span>
+                    </div>
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-qa-muted block text-[11px] mb-0.5">Organization Identifier (Tenant)</span>
+                      <span className="font-bold text-sm font-mono text-qa-navy">{company?.code || "NOBLE_CRAFTS"}</span>
+                    </div>
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-qa-muted block text-[11px] mb-0.5">QA Contact Email</span>
+                      <span className="font-medium text-sm text-qa-navy">{company?.email || "qa@noblecrafts.com"}</span>
+                    </div>
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-qa-muted block text-[11px] mb-0.5">Plant Telephone</span>
+                      <span className="font-medium text-sm text-qa-navy">{company?.phone || "+91 291 2740000"}</span>
+                    </div>
+                    <div className="md:col-span-2 p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                      <span className="text-qa-muted block text-[11px] mb-0.5">Manufacturing Facility Address</span>
+                      <span className="font-medium text-sm text-qa-navy">
+                        {company?.address || "Industrial Area Phase II, Jodhpur, Rajasthan 342001, India"}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1677,6 +1872,31 @@ export function DashboardShell({
                           </span>
                         </div>
 
+                        {/* File Details & Download Link */}
+                        <div className="flex items-center justify-between text-[11px] text-qa-navy bg-white/70 p-2 rounded border border-slate-200">
+                          <div className="flex items-center gap-1.5 truncate">
+                            <FileText className="w-3.5 h-3.5 text-qa-accent shrink-0" />
+                            <span className="font-medium truncate">{dwg.file_name || `${dwg.drawing_number}.pdf`}</span>
+                            {dwg.file_size_bytes ? (
+                              <span className="text-[10px] text-qa-muted shrink-0">
+                                ({(dwg.file_size_bytes / 1024).toFixed(1)} KB)
+                              </span>
+                            ) : null}
+                          </div>
+                          {dwg.file_url && (
+                            <a
+                              href={dwg.file_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              download={dwg.file_name || undefined}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-qa-accent hover:underline shrink-0 ml-2"
+                            >
+                              <Download className="w-3 h-3" />
+                              View / Download
+                            </a>
+                          )}
+                        </div>
+
                         {/* SHA-256 Non-Repudiation Checksum */}
                         <div className="bg-slate-900 text-slate-300 font-mono text-[10px] p-2 rounded flex items-center justify-between border border-slate-700">
                           <span className="text-emerald-400 font-bold shrink-0 mr-2">SHA-256:</span>
@@ -1693,17 +1913,74 @@ export function DashboardShell({
             {showUploadDrawing && (
               <div className="p-5 border-t border-qa-border bg-slate-50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-xs text-qa-navy">Upload New CAD Version</h4>
+                  <div>
+                    <h4 className="font-bold text-xs text-qa-navy">Upload New CAD Version</h4>
+                    <p className="text-[10px] text-qa-muted">Attach technical blueprint (PDF, DXF, SVG, DWG) for SHA-256 cryptographic registration.</p>
+                  </div>
                   <button onClick={() => setShowUploadDrawing(false)} className="text-qa-muted hover:text-qa-navy">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
                 <form onSubmit={handleUploadDrawing} className="grid grid-cols-2 gap-3 text-xs">
+                  {/* File Upload Zone */}
+                  <div className="col-span-2">
+                    <label className="font-semibold block mb-1">
+                      CAD Blueprint File <span className="text-qa-accent font-normal">(PDF, DXF, SVG, DWG, PNG, JPG)</span>
+                    </label>
+                    <div className="relative border-2 border-dashed border-slate-300 hover:border-qa-accent rounded-lg p-3.5 bg-white transition flex flex-col items-center justify-center text-center cursor-pointer group">
+                      <input
+                        type="file"
+                        accept=".pdf,.dxf,.svg,.dwg,.png,.jpg,.jpeg"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setSelectedCadFile(file);
+
+                          // Auto-fill drawing title from file name if empty
+                          if (!dwgTitle) {
+                            const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+                            setDwgTitle(`CAD Blueprint - ${nameWithoutExt}`);
+                          }
+                          // Auto-fill drawing number if empty
+                          if (!dwgNumber && selectedProductForCad) {
+                            setDwgNumber(`DWG-${selectedProductForCad.sku}-${dwgVersion.replace(/\./g, "")}`);
+                          }
+
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            const result = reader.result as string;
+                            const base64 = result.includes(",") ? result.split(",")[1] : result;
+                            setCadFileBase64(base64);
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                      />
+                      <UploadCloud className="w-7 h-7 text-qa-accent mb-1 group-hover:scale-110 transition-transform" />
+                      {selectedCadFile ? (
+                        <div className="space-y-0.5">
+                          <p className="font-bold text-qa-navy text-xs truncate max-w-sm">
+                            {selectedCadFile.name}
+                          </p>
+                          <p className="text-[10px] text-emerald-600 font-medium">
+                            {(selectedCadFile.size / 1024).toFixed(1)} KB • Ready for cryptographic hashing
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="font-semibold text-qa-navy text-xs">Click or drag CAD drawing here to upload</p>
+                          <p className="text-[10px] text-qa-muted mt-0.5">Supports PDF blueprints, DXF vector, SVG, DWG, PNG, or JPEG</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   <div>
                     <label className="font-semibold block mb-1">Drawing Number</label>
                     <input
                       type="text"
                       required
+                      placeholder="e.g. DWG-TBL-001-V2"
                       value={dwgNumber}
                       onChange={(e) => setDwgNumber(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded"
@@ -1714,6 +1991,7 @@ export function DashboardShell({
                     <input
                       type="text"
                       required
+                      placeholder="v2.0"
                       value={dwgVersion}
                       onChange={(e) => setDwgVersion(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded font-mono"
@@ -1724,6 +2002,7 @@ export function DashboardShell({
                     <input
                       type="text"
                       required
+                      placeholder="e.g. CAD Blueprint with R15 Edge Curves & 35mm Tabletop Thickness"
                       value={dwgTitle}
                       onChange={(e) => setDwgTitle(e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded"
@@ -1733,14 +2012,14 @@ export function DashboardShell({
                     <button
                       type="button"
                       onClick={() => setShowUploadDrawing(false)}
-                      className="px-3 py-1.5 rounded text-qa-muted"
+                      className="px-3 py-1.5 rounded text-qa-muted hover:text-qa-navy"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={uploadingDrawing}
-                      className="px-4 py-1.5 bg-qa-navy text-white font-bold rounded flex items-center gap-1.5"
+                      className="px-4 py-1.5 bg-qa-navy text-white font-bold rounded flex items-center gap-1.5 hover:bg-slate-800 transition shadow-sm"
                     >
                       {uploadingDrawing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                       <span>{uploadingDrawing ? "Hashing & Saving..." : "Save Drawing Version"}</span>
