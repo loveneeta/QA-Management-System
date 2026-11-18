@@ -1883,18 +1883,16 @@ export function DashboardShell({
                               </span>
                             ) : null}
                           </div>
-                          {dwg.file_url && (
-                            <a
-                              href={dwg.file_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              download={dwg.file_name || undefined}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold text-qa-accent hover:underline shrink-0 ml-2"
-                            >
-                              <Download className="w-3 h-3" />
-                              View / Download
-                            </a>
-                          )}
+                          <a
+                            href={dwg.file_url?.startsWith("/api/") ? dwg.file_url : `/api/products/${selectedProductForCad.id}/drawings/${dwg.id}/view`}
+                            target="_blank"
+                            rel="noreferrer"
+                            download={dwg.file_name || `${dwg.drawing_number}.pdf`}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold text-qa-accent hover:underline shrink-0 ml-2"
+                          >
+                            <Download className="w-3 h-3" />
+                            View / Download
+                          </a>
                         </div>
 
                         {/* SHA-256 Non-Repudiation Checksum */}

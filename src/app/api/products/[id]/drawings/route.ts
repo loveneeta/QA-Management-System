@@ -47,7 +47,10 @@ export async function GET(
          ORDER BY pd.created_at DESC`,
         [session.user.tenantId, productId]
       );
-      return res.rows;
+      return res.rows.map((r) => ({
+        ...r,
+        file_url: `/api/products/${productId}/drawings/${r.id}/view`,
+      }));
     }
   );
 
@@ -140,7 +143,10 @@ export async function POST(
           fileMeta.fileSizeBytes,
           fileMeta.mimeType,
           fileMeta.sha256Checksum,
-          JSON.stringify(metadata || {}),
+          JSON.stringify({
+            ...(metadata || {}),
+            fileBase64,
+          }),
         ]
       );
       return res.rows[0];
