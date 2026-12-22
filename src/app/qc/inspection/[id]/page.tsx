@@ -12,7 +12,7 @@ type Item = { id: string; piece_number: number; item_name: string; result: "pass
 type Inspection = { id:string; inspection_number:string; stage:string; status:string; order_number:string;
   sku:string; product_name:string; inspected_quantity:number; accepted_quantity:number;
   rework_quantity:number; rejected_quantity:number; inspector_id:string; items:Item[] };
-const field="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2";
+const field="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2";
 
 export default function InspectionPage() {
   const { id } = useParams<{id:string}>();
@@ -30,6 +30,8 @@ export default function InspectionPage() {
   const [busy,setBusy]=useState(false);
   const [camera,setCamera]=useState<"inspection_photo"|"defect_photo"|null>(null);
   const [quantities,setQuantities]=useState({accepted:0,rework:0,rejected:0});
+  const [pieceIndex,setPieceIndex]=useState(0);
+  useEffect(()=>{setPieceIndex(0);},[id]);
   useEffect(()=>{
     if(error||message) document.getElementById("inspection-feedback")?.scrollIntoView({behavior:"smooth",block:"center"});
   },[error,message]);
@@ -54,6 +56,8 @@ export default function InspectionPage() {
   const editable=!!inspection&&["draft","assigned","in_progress"].includes(inspection.status)&&
     (hasPermission(role,"qc:update_all")||hasPermission(role,"qc:update_assigned"));
   const total=quantities.accepted+quantities.rework+quantities.rejected;
+  const pieces=[...new Set(items.map(i=>i.piece_number))].sort((a,b)=>a-b);
+  const isFinal=inspection?.stage==="final";
   const canReview=!!inspection&&["submitted","under_review","completed"].includes(inspection.status)&&hasPermission(role,"qc:approve");
   async function recordReview(event:FormEvent) {
     event.preventDefault();if(!inspection||!canReview||busy||inspection.inspector_id===userId)return;
@@ -89,7 +93,8 @@ export default function InspectionPage() {
     </div>
     {!inspection&&!error&&<p>Loading inspection…</p>}
     {inspection&&<>
-      <header className="rounded-xl border bg-white p-5"><h1 className="text-2xl font-bold">{inspection.inspection_number}</h1>
+      <header className="border bg-white p-5"><p className="text-sm font-semibold text-blue-700">{isFinal?"Final QC inspection":"Quality inspection"}</p>
+        <h1 className="text-2xl font-bold">{inspection.inspection_number}</h1>
         <p className="mt-1 text-sm text-slate-600">{inspection.order_number} · {inspection.product_name} ({inspection.sku})</p>
         <p className="mt-2 text-sm font-semibold">{inspection.status.replaceAll("_"," ")}</p></header>
       {editable&&<div className="flex flex-wrap gap-2">
@@ -100,7 +105,21 @@ export default function InspectionPage() {
       <form onSubmit={e=>void save(e,true)} className="space-y-4">
         <fieldset disabled={!editable||busy} className="space-y-3">
           <h2 className="text-lg font-semibold">Checklist</h2>
-          {[...new Set(items.map(i=>i.piece_number))].map(piece=><details key={piece} className="rounded-xl border bg-white p-4">
+          {isFinal&&pieces.length>0&&<div className="space-y-2 border bg-white p-3">
+            <p className="text-sm text-slate-600">Select a piece to review its checks. Changes are kept while you move between pieces.</p>
+            <label className="block text-sm font-semibold">Piece
+              <select className={field} value={pieceIndex} onChange={e=>setPieceIndex(Number(e.target.value))}>
+                {pieces.map((p,i)=><option key={p} value={i}>Piece {p} ({i+1} of {pieces.length})</option>)}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={pieceIndex===0} onClick={()=>setPieceIndex(i=>i-1)}
+                className="min-h-[44px] border bg-white px-3 py-2 disabled:opacity-40">Previous piece</button>
+              <button type="button" disabled={pieceIndex>=pieces.length-1} onClick={()=>setPieceIndex(i=>i+1)}
+                className="min-h-[44px] border bg-white px-3 py-2 disabled:opacity-40">Next piece</button>
+            </div>
+          </div>}
+          {pieces.filter((_,i)=>!isFinal||i===pieceIndex).map(piece=><details key={piece} open={isFinal||undefined} className="border bg-white p-4">
             <summary className="cursor-pointer font-semibold">Piece {piece}</summary>
             <div className="mt-3 space-y-4">{items.filter(i=>i.piece_number===piece).map(i=><div key={i.id} className="grid gap-2 border-t pt-3 sm:grid-cols-2">
               <strong className="sm:col-span-2">{i.item_name}</strong>
