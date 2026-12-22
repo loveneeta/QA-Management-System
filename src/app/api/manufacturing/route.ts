@@ -66,6 +66,16 @@ export async function GET(req: NextRequest) {
        ORDER BY mp.created_at DESC,mp.id DESC LIMIT 201 OFFSET $7`, [s.user.tenantId,all,s.user.userId,product,q,can("qc:create_assigned"),offset])).rows;
     const hasMore=plans.length>200;
     if (hasMore) plans.pop();
+    const unrouted=(await c.query(`SELECT oi.id,oi.product_id,po.order_number,p.sku,p.name product_name
+      FROM production_order_items oi
+      JOIN production_orders po ON po.id=oi.order_id AND po.tenant_id=oi.tenant_id
+      JOIN products p ON p.id=oi.product_id AND p.tenant_id=oi.tenant_id
+      WHERE oi.tenant_id=$1 AND ($2::uuid IS NULL OR oi.product_id=$2)
+      AND NOT EXISTS (SELECT 1 FROM manufacturing_plans mp WHERE mp.tenant_id=oi.tenant_id AND mp.order_item_id=oi.id)
+      AND ($3='' OR concat_ws(' ',po.order_number,p.sku,p.name) ILIKE '%' || $3 || '%')
+      ORDER BY po.created_at DESC,oi.created_at DESC,oi.id DESC LIMIT 201`,[s.user.tenantId,product,q])).rows;
+    const hasMoreUnrouted=unrouted.length>200;
+    if(hasMoreUnrouted)unrouted.pop();
     const ids = plans.map(p=>p.id);
     const events = (await c.query("SELECT * FROM manufacturing_events WHERE tenant_id=$1 AND plan_id=ANY($2::uuid[]) ORDER BY recorded_at,id", [s.user.tenantId,ids])).rows;
     const hardware = (await c.query("SELECT * FROM manufacturing_hardware WHERE tenant_id=$1 AND plan_id=ANY($2::uuid[]) ORDER BY created_at,id", [s.user.tenantId,ids])).rows;
@@ -81,8 +91,9 @@ export async function GET(req: NextRequest) {
       `SELECT u.id,u.full_name FROM tenant_memberships m JOIN users u ON u.id=m.user_id
        WHERE m.tenant_id=$1 AND m.status='active' AND u.status='active'
        AND m.role_id IN ('QA_INSPECTOR','QA_MANAGER') ORDER BY u.full_name`,[s.user.tenantId])).rows : [];
-    return NextResponse.json({plans,events,hardware,checks,finals,users,templates,hasMore,
+    return NextResponse.json({plans,unrouted,hasMoreUnrouted,events,hardware,checks,finals,users,templates,hasMore,
       permissions:{manage:can("orders:manage"),approve:can("qc:approve"),record:can("qc:create")||can("qc:create_assigned"),
+        manageRoutes:can("orders:manage")||can("qc:manage_templates"),
         claim:can("qc:create_assigned"),
         recordAll:can("qc:create"),manageTemplates:can("qc:manage_templates"),
         manageSuppliers:can("orders:manage")||can("qc:manage_templates"),userId:s.user.userId},
@@ -120,7 +131,7 @@ export async function POST(req: NextRequest) {
           [tenant,v.productId,v.stage,v.reference,v.topics,user])).rows[0];
       }
       if (v.action==="plan") {
-        if (!can("orders:manage")) throw new RuleError("Order management permission required.",403);
+        if (!can("orders:manage") && !can("qc:manage_templates")) throw new RuleError("Route management permission required.",403);
         const item=(await c.query(
           `SELECT id,product_id FROM production_order_items WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[tenant,v.orderItemId])).rows[0];
         if (!item) throw new RuleError("Order line not found.",404);

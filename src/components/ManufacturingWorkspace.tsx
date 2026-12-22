@@ -18,10 +18,10 @@ type Lot = { id:string; plan_id:string; kind:string; item_name:string; supplier_
   quantity:number; specification:string; expiry_date:string|null };
 type CheckRow = Omit<RecordRow,"plan_id"|"step_index"> & {hardware_id:string; checks:boolean[]};
 type Data = { plans:Plan[]; events:RecordRow[]; hardware:Lot[]; checks:CheckRow[];
+  unrouted:{id:string;product_id:string;order_number:string;sku:string;product_name:string}[];hasMoreUnrouted:boolean;
   finals:{id:string;order_item_id:string;inspection_number:string}[]; users:{id:string;full_name:string}[];
   templates:{id:string;product_id:string;stage:string;version:number;reference:string;topics:string[]}[];
-  next:Record<string,number>; hasMore:boolean; permissions:{manage:boolean;approve:boolean;record:boolean;recordAll:boolean;claim:boolean;manageTemplates:boolean;manageSuppliers:boolean;userId:string} };
-type Order = {id:string;order_number:string;items:{id:string;sku:string;productName:string;routing:unknown}[]};
+  next:Record<string,number>; hasMore:boolean; permissions:{manage:boolean;manageRoutes:boolean;approve:boolean;record:boolean;recordAll:boolean;claim:boolean;manageTemplates:boolean;manageSuppliers:boolean;userId:string} };
 const field="block w-full border border-qa-border bg-white px-3 py-2 text-sm";
 const button="border border-qa-border bg-white px-4 py-2 text-sm font-semibold text-qa-navy disabled:opacity-50";
 const primary="border border-blue-700 bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
@@ -76,7 +76,6 @@ function HistoryEntry({title,row}:{title:string;row:{outcome:string;notes:string
 
 export function ManufacturingWorkspace() {
   const [data,setData]=useState<Data|null>(null);
-  const [orders,setOrders]=useState<Order[]>([]);
   const [tab,setTab]=useState<"queue"|"hardware"|"history"|"setup"|"suppliers">("queue");
   const [suppliers,setSuppliers]=useState<{id:string;name:string;contact:string|null}[]>([]);
   const [planId,setPlanId]=useState("");
@@ -91,7 +90,6 @@ export function ManufacturingWorkspace() {
   const [lotSupplier,setLotSupplier]=useState("");
   const [lotChecks,setLotChecks]=useState<boolean[]>([]);
   const [outcome,setOutcome]=useState("pass");
-  const [legacyItem,setLegacyItem]=useState("");
   const [routing,setRouting]=useState(emptyRouting);
   const [products,setProducts]=useState<{id:string;sku:string;name:string}[]>([]);
   const [setupProduct,setSetupProduct]=useState("");
@@ -103,9 +101,6 @@ export function ManufacturingWorkspace() {
     setData(d);
     const catalog=await fetch("/api/manufacturing?catalog=suppliers");
     if(catalog.ok)setSuppliers((await catalog.json()).suppliers||[]);
-    if(d.permissions.manage) {
-      const o=await fetch("/api/orders"); if(o.ok) setOrders((await o.json()).orders||[]);
-    }
   },[query]);
   useEffect(()=>{load().catch(e=>setError(e.message));},[load]);
   useEffect(()=>{if(new URLSearchParams(window.location.search).get("view")==="suppliers")setTab("suppliers");},[]);
@@ -122,7 +117,8 @@ export function ManufacturingWorkspace() {
     }).catch(e=>{if(!cancelled)setError(e.message);});
     return ()=>{cancelled=true;};
   },[setupProduct,revision]);
-  const selectedProduct=data?.plans.find(p=>p.id===planId)?.product_id||data?.plans[0]?.product_id;
+  const selectedProduct=data?.unrouted.find(p=>"unrouted:"+p.id===planId)?.product_id||
+    data?.plans.find(p=>p.id===planId)?.product_id||data?.plans[0]?.product_id||data?.unrouted[0]?.product_id;
   useEffect(()=>{
     if(tab!=="history"||!selectedProduct){setHistory(null);return;}
     let cancelled=false;
@@ -158,13 +154,15 @@ export function ManufacturingWorkspace() {
     <p role={error?"alert":"status"}>{error||"Loading workspace…"}</p>
     {error&&<button className={button} onClick={()=>{setError("");void load().catch(e=>setError(e.message));}}>Retry</button>}</main>;
   const filtered=data.plans.filter(p=>(p.order_number+" "+p.sku+" "+p.product_name+" "+(p.supplier_name||"")).toLowerCase().includes(search.toLowerCase()));
-  const plan=filtered.find(p=>p.id===planId)||filtered[0];
+  const unrouted=data.unrouted.filter(p=>(p.order_number+" "+p.sku+" "+p.product_name).toLowerCase().includes(search.toLowerCase()));
+  const pending=unrouted.find(p=>"unrouted:"+p.id===planId)||(!filtered.length?unrouted[0]:undefined);
+  const plan=pending?undefined:filtered.find(p=>p.id===planId)||filtered[0];
   const events=plan?data.events.filter(e=>e.plan_id===plan.id):[];
   const lots=plan?data.hardware.filter(h=>h.plan_id===plan.id):[];
   const next=plan?data.next[plan.id]:0;
   const step=plan?.steps[next];
   const template=data.templates.find(t=>t.product_id===plan?.product_id&&t.stage===step);
-  const topics=step==="hardware"?[]:(template?.topics||stageTopics[step]||[]);
+  const topics=!step||step==="hardware"?[]:(template?.topics||stageTopics[step]||[]);
   const canRecord=!!plan && data.permissions.record && (data.permissions.recordAll||plan.assigned_to===data.permissions.userId);
   const needsManager=["assembly_verify","packing"].includes(step||"")&&!data.permissions.approve;
   const ownAssembly=step==="assembly_verify"&&events.filter(e=>plan?.steps[e.step_index]==="assembly_fit"&&e.outcome==="pass").at(-1)?.recorded_by===data.permissions.userId;
@@ -190,7 +188,7 @@ export function ManufacturingWorkspace() {
     const applicable=[...first.values()].filter(x=>x!=="na");
     return {stage,attempted:applicable.length,passed:applicable.filter(x=>x==="pass").length};
   }).filter(x=>x.attempted);
-  const choose=(id:string)=>{setPlanId(id);setLotId("");setLotChecks([]);setOutcome("pass");setError("");setNotice("");};
+  const choose=(id:string)=>{setPlanId(id);setLotId("");setLotChecks([]);setOutcome("pass");setRouting(emptyRouting());setError("");setNotice("");};
   async function submitStep(e:FormEvent<HTMLFormElement>) {
     e.preventDefault(); if(!plan)return; const form=e.currentTarget, fd=new FormData(form);
     if(await save({action:"step",planId:plan.id,stepIndex:next,outcome,notes:fd.get("notes"),
@@ -232,36 +230,39 @@ export function ManufacturingWorkspace() {
     <section className="space-y-2 border border-blue-200 bg-blue-50 p-4">
       <h2 className="font-bold">Start a manufacturing check</h2>
       <p className="text-sm">Select an order line below, then record the next checkpoint in QC workflow. Hardware lots are entered in Hardware register.</p>
-      {data.permissions.manage&&<p className="text-sm">Create a production order with a route, or add a route to an existing order below.</p>}
+      {data.permissions.manageRoutes&&<p className="text-sm">Select an existing order marked Needs route to set up its manufacturing checks.</p>}
+      {data.permissions.manage&&<p className="text-sm"><Link className="text-blue-700 underline" href="/orders">Open production orders</Link> to create a new order.</p>}
       {data.permissions.approve&&<p className="text-sm">Assign an inspector on the order line. QA managers verify assembly and packing.</p>}
       {data.permissions.claim&&<p className="text-sm">Select an unassigned line and choose Claim this route to start recording.</p>}
       {!data.permissions.record&&<p className="text-sm">Your role can manage or review orders. A QA inspector or QA manager records inspection results.</p>}
     </section>
-    {data.permissions.manage&&<details className="border border-qa-border bg-white p-4" open={!data.plans.length||undefined}>
-      <summary className="cursor-pointer font-semibold">Add a route to an existing order line</summary>
-      <p className="mt-2 text-sm"><Link className="text-blue-700 underline" href="/orders">Create a new production order</Link> if the order does not exist yet.</p>
-      {orders.every(o=>o.items.every(i=>!!i.routing))&&<p className="mt-2 text-sm text-slate-600">No existing unrouted order lines are available.</p>}
-      <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();
-        if(await save({action:"plan",orderItemId:legacyItem,routing})) {
-          setLegacyItem("");setRouting(emptyRouting());setSearch("");setTab("queue");
-        }}}>
-        <SearchSelect label="Order line" required value={legacyItem} onChange={setLegacyItem}
-          options={orders.flatMap(o=>o.items.filter(i=>!i.routing).map(i=>({value:i.id,label:o.order_number+" · "+i.sku+" · "+i.productName})))}/>
-        <RoutingFields value={routing} onChange={setRouting}/>
-        <button className={primary} disabled={busy||!legacyItem}>Create route</button>
-      </form>
-    </details>}
     <nav className="flex flex-wrap gap-2" aria-label="Manufacturing views">
       {([["queue","QC workflow"],["hardware","Hardware register"],["history","Product history"],["suppliers","Suppliers"],
         ...(data.permissions.manageTemplates?[["setup","Check setup"] as const]:[])] as const).map(([key,title])=>
         <button key={key} className={tab===key?primary:button} onClick={()=>{setTab(key);setLotId("");setError("");setNotice("");}}>{title}</button>)}
     </nav>
     {!["setup","suppliers"].includes(tab)&&<><label className={label}>Find order, product, SKU or supplier
-      <input className={field} type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search visible plans"/>
+      <input className={field} type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search order number, SKU or product"/>
     </label>
-    <SearchSelect label="Order line" value={plan?.id||""} onChange={choose}
-      options={filtered.map(p=>({value:p.id,label:p.order_number+" · "+p.sku+" · "+p.product_name}))}/>
+    <SearchSelect label="Order line" value={pending?"unrouted:"+pending.id:plan?.id||""} onChange={choose}
+      options={[...filtered.map(p=>({value:p.id,label:p.order_number+" · "+p.sku+" · "+p.product_name})),
+        ...unrouted.map(p=>({value:"unrouted:"+p.id,label:p.order_number+" · "+p.sku+" · "+p.product_name+" · Needs route"}))]}/>
+    {data.hasMoreUnrouted&&<p className="text-sm text-slate-600">More unrouted orders exist. Search by order number or SKU to find them.</p>}
     {data.hasMore&&<button className={button} disabled={busy} onClick={()=>void more()}>Load more order lines</button>}</>}
+    {pending&&!["setup","suppliers"].includes(tab)&&<section className="space-y-3 border border-qa-border bg-white p-4">
+      <h2 className="text-xl font-bold">{pending.order_number} · {pending.sku}</h2>
+      <p>{pending.product_name}</p>
+      {data.permissions.manageRoutes?<form className="space-y-3" onSubmit={async e=>{
+        e.preventDefault();
+        if(await save({action:"plan",orderItemId:pending.id,routing})) {
+          setRouting(emptyRouting());setSearch("");setPlanId("");setTab("queue");
+        }
+      }}>
+        <p className="text-sm">This order has no manufacturing route yet. Choose its source and starting stage.</p>
+        <RoutingFields value={routing} onChange={setRouting}/>
+        <button className={primary} disabled={busy}>Create route</button>
+      </form>:<p className="text-sm">This order needs a route. Ask a QA manager or order manager to create it.</p>}
+    </section>}
     {tab==="suppliers"&&<section className="space-y-3 border border-qa-border p-4">
       <h2 className="text-xl font-bold">Supplier directory</h2>
       {suppliers.length?suppliers.map(s=><div key={s.id} className="border-b border-qa-border py-2">
@@ -406,7 +407,7 @@ export function ManufacturingWorkspace() {
         </div>)}
         {history?.hasMore&&<button className={button} disabled={busy} onClick={()=>void more(true)}>Load older history</button>}
       </section>}
-    </>:<p className="border border-qa-border p-4 text-sm">No visible routes. {data.permissions.manage
+    </>:pending?null:<p className="border border-qa-border p-4 text-sm">No visible routes. {data.permissions.manageRoutes
       ?"Add a route above or create a production order.":data.permissions.claim
       ?"Ask an order manager to create a route, or clear your search to see available routes."
       :"Clear your search or ask the order manager to create a route."}</p>)}
