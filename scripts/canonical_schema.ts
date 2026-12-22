@@ -1,6 +1,7 @@
 import { QUALITY_DDL } from "./quality_schema";
 import { FEATURE_DDL } from "./feature_schema";
 import { M16_SECURITY_DDL } from "./m16_security_schema";
+import { MANUFACTURING_DDL } from "./manufacturing_schema";
 import type { Client } from "pg";
 
 export const CANONICAL_DDL = `
@@ -1193,5 +1194,6 @@ export async function applyCanonicalSchema(client: Client) {
     $$;
   `);
 
+  await client.query(MANUFACTURING_DDL);
   console.log("Canonical Schema successfully applied.");
 }

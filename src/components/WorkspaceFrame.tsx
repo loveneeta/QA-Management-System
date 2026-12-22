@@ -17,6 +17,7 @@ const groups: { title: string; items: Entry[] }[] = [
   { title: "Workspace", items: [
     { label: "Overview", href: "/", icon: LayoutDashboard },
     { label: "Production orders", href: "/orders", icon: ClipboardList },
+    { label: "Manufacturing QC", href: "/manufacturing", icon: Factory },
     { label: "Products", href: "/products", icon: Package },
   ] },
   { title: "Quality", items: [

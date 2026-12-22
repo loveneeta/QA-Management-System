@@ -5,6 +5,7 @@ import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 import { lockNumberSequence } from "@/lib/db/number-sequence";
+import { getOrderLineProgress } from "@/lib/manufacturing";
 
 const approvalSchema = z.object({
   decision: z.enum(["approved", "rework_required", "rejected"]),
@@ -93,6 +94,11 @@ export async function POST(
         if (insp.stage === "final" && decision === "approved" &&
             !(packagingVerified && labelingVerified && customerRequirementsVerified)) {
           throw new ApprovalRuleError("Confirm packaging, labeling and customer requirements before issuing clearance.", 400);
+        }
+        if (insp.stage === "final" && decision === "approved") {
+          const progress=await getOrderLineProgress(client,tenantId,insp.order_item_id);
+          if (progress && progress.next < progress.steps.indexOf("final"))
+            throw new ApprovalRuleError("Complete the preceding manufacturing QC checks before approving Final QC.",409);
         }
 
         // 2. BUG-006 FIX: Enforce valid state transitions & prevent duplicate approval

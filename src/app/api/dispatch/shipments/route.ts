@@ -5,6 +5,7 @@ import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 import { lockNumberSequence } from "@/lib/db/number-sequence";
+import { getOrderLineProgress } from "@/lib/manufacturing";
 
 const createShipmentSchema = z.object({
   clearanceId: z.string().uuid(),
@@ -130,7 +131,7 @@ export async function POST(req: NextRequest) {
         const clRes = await client.query(
           `SELECT dc.id, dc.clearance_number, dc.status, dc.cleared_quantity, dc.dispatched_quantity,
                   (dc.cleared_quantity - dc.dispatched_quantity) AS remaining_quantity,
-                  po.id AS order_id, po.order_number, p.name AS product_name, p.sku
+                  dc.order_item_id, po.id AS order_id, po.order_number, p.name AS product_name, p.sku
            FROM qc_dispatch_clearances dc
            JOIN production_orders po ON po.id = dc.order_id AND po.tenant_id = dc.tenant_id
            JOIN products p ON p.id = dc.product_id AND p.tenant_id = dc.tenant_id
@@ -143,6 +144,9 @@ export async function POST(req: NextRequest) {
         }
 
         const cl = clRes.rows[0];
+        const progress=await getOrderLineProgress(client,session.user.tenantId!,cl.order_item_id);
+        if (progress && progress.next < progress.steps.length)
+          throw new Error("Complete manufacturing and packing checks before dispatch.");
         const remaining = cl.cleared_quantity - cl.dispatched_quantity;
         if (remaining <= 0) {
           throw new Error(`Clearance ${cl.clearance_number} is already fully dispatched.`);

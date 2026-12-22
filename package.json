@@ -28,6 +28,7 @@
     "test:m14": "tsx tests/m14_senior_management_walkthrough.test.ts",
     "test:m15": "tsx tests/m15_senior_qa_uat_isolation.test.ts",
     "db:migrate:quality": "tsx scripts/migrate_quality.ts",
+    "db:migrate:manufacturing": "tsx scripts/migrate_manufacturing.ts",
     "db:migrate:features": "tsx scripts/migrate_features.ts"
   },
   "dependencies": {

@@ -4,11 +4,13 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { createManufacturingPlan, routingSchema } from "@/lib/manufacturing";
 
 const orderItemInputSchema = z.object({
   productId: z.string().uuid(),
   orderedQuantity: z.number().int().positive(),
   batchNumber: z.string().max(100).optional(),
+  routing: routingSchema,
 });
 
 const createOrderSchema = z.object({
@@ -53,6 +55,9 @@ export async function GET(req: NextRequest) {
                       'sku', p.sku,
                       'orderedQuantity', poi.ordered_quantity,
                       'batchNumber', poi.batch_number,
+                      'routing', (SELECT json_build_object('id',mp.id,'sourcing',mp.sourcing,
+                        'entryStage',mp.entry_stage,'supplierName',mp.supplier_name)
+                        FROM manufacturing_plans mp WHERE mp.tenant_id=poi.tenant_id AND mp.order_item_id=poi.id),
                       'status', poi.status
                     )
                   ) FILTER (WHERE poi.id IS NOT NULL), '[]'::json
@@ -63,7 +68,6 @@ export async function GET(req: NextRequest) {
          LEFT JOIN products p ON p.id = poi.product_id AND p.tenant_id = po.tenant_id
          WHERE po.tenant_id = $1
          GROUP BY po.id, po.order_number, po.order_date, po.target_dispatch_date,
-                  po.priority, po.status, po.notes, po.created_at,
                   c.id, c.name, c.code
          ORDER BY po.created_at DESC`,
         [session.user.tenantId]
@@ -166,6 +170,8 @@ export async function POST(req: NextRequest) {
             item.batchNumber || null,
           ]
         );
+        await createManufacturingPlan(client, session.user.tenantId!, session.user.userId,
+          itemRes.rows[0].id, item.productId, item.routing);
         createdItems.push(itemRes.rows[0]);
       }
 

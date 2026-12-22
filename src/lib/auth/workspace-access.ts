@@ -8,6 +8,7 @@ export function canOpenWorkspace(path: string, role: string) {
   if (path === "/") return true;
   if (path === "/settings/security") return true;
   if (path === "/orders") return can("orders:read");
+  if (path === "/manufacturing") return can("orders:read") || can("qc:read_all");
   if (path === "/products") return can("products:read");
   if (path === "/qc/config") return can("qc:manage_templates");
   if (path === "/complaints" || path === "/quality") return quality;

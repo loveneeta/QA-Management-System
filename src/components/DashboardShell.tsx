@@ -5,6 +5,7 @@ import { DxfReview } from "./DxfReview";
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { WorkspaceFrame } from "./WorkspaceFrame";
+import { RoutingFields, emptyRouting, type RoutingFieldsValue } from "./RoutingFields";
 import { canOpenWorkspace } from "@/lib/auth/workspace-access";
 import { hasPermission } from "@/lib/auth/roles";
 import { SearchSelect } from "./SearchSelect";
@@ -330,7 +331,7 @@ export function DashboardShell({
   const [orderTargetDate, setOrderTargetDate] = useState("");
   const [orderPriority, setOrderPriority] = useState<"standard" | "rush" | "urgent">("standard");
   const [orderNotes, setOrderNotes] = useState("");
-  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; batch: string }[]>([]);
+  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; batch: string; routing: RoutingFieldsValue }[]>([]);
   const [addingOrder, setAddingOrder] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
 
@@ -744,6 +745,7 @@ export function DashboardShell({
             productId: item.productId,
             orderedQuantity: Number(item.quantity),
             batchNumber: item.batch || undefined,
+            routing: item.routing,
           })),
         }),
       });
@@ -1058,7 +1060,7 @@ export function DashboardShell({
                 {hasPermission(user?.roleId || "", "orders:manage") && <button
                   onClick={() => {
                     if (orderItemsInput.length === 0) {
-                      setOrderItemsInput([{ productId: "", quantity: 1, batch: "" }]);
+                      setOrderItemsInput([{ productId: "", quantity: 1, batch: "", routing: emptyRouting() }]);
                     }
                     setShowAddOrder(true);
                   }}
@@ -2028,9 +2030,10 @@ export function DashboardShell({
               {/* Order Items Section */}
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Order Line Items</label>
-                <div className="space-y-2 p-3 bg-qa-bg rounded-lg border border-qa-border overflow-hidden">
+                <div className="space-y-3 p-3 bg-qa-bg rounded-lg border border-qa-border">
                   {orderItemsInput.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2 w-full min-w-0">
+                    <div key={idx} className="space-y-3 border-b border-qa-border pb-3">
+                    <div className="flex items-center gap-2 w-full min-w-0">
                       <div className="min-w-0 flex-1"><SearchSelect label={`Product line ${idx+1}`} required value={item.productId}
                         onChange={value=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,productId:value}:line))}
                         options={products.map(p=>({value:p.id,label:`${p.sku} · ${p.name}`}))}/></div>
@@ -2058,12 +2061,15 @@ export function DashboardShell({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <RoutingFields value={item.routing} onChange={routing=>setOrderItemsInput(current=>
+                      current.map((line,i)=>i===idx?{...line,routing}:line))}/>
+                    </div>
                   ))}
                   {!products.length&&<p role="status" className="text-sm text-slate-600">Register a product before scheduling an order.</p>}
                   <button
                     type="button"
                     onClick={() => {
-                      setOrderItemsInput(current=>[...current,{productId:"",quantity:1,batch:""}]);
+                      setOrderItemsInput(current=>[...current,{productId:"",quantity:1,batch:"",routing:emptyRouting()}]);
                     }}
                     disabled={!products.length}
                     className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1 mt-1"
