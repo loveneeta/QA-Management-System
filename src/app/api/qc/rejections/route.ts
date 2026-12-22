@@ -4,6 +4,7 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const createRejectionSchema = z.object({
   inspectionId: z.string().uuid(),
@@ -112,11 +113,12 @@ export async function POST(req: NextRequest) {
       async (client) => {
         // Generate sequential rejection number (REJ-YYYY-XXXX)
         const year = new Date().getFullYear();
+        await lockNumberSequence(client, session.user.tenantId!, "rejections");
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM qc_rejections WHERE tenant_id = $1 AND rejection_number LIKE $2`,
+          `SELECT COALESCE(MAX(substring(rejection_number from '([0-9]+)$')::bigint),0)::text as count FROM qc_rejections WHERE tenant_id = $1 AND rejection_number LIKE $2`,
           [session.user.tenantId, `REJ-${year}-%`]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const rejectionNumber = `REJ-${year}-${seq}`;
 
         const insertRes = await client.query(
@@ -169,7 +171,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("POST /api/qc/rejections error:", error);
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.errors }, { status: 400 });
+      return NextResponse.json({ error: error.issues }, { status: 400 });
     }
     return NextResponse.json({ error: error.message || "Failed to record rejection" }, { status: 500 });
   }

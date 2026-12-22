@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { SearchSelect } from "./SearchSelect";
+import { useDefectTypes } from "@/lib/quality/useDefectTypes";
 import { CameraEvidenceModal } from "./CameraEvidenceModal";
 import { EvidenceViewerModal, EvidenceItem } from "./EvidenceViewerModal";
 import {
@@ -199,6 +201,7 @@ export function MidlineQCModule({
   showToast: (type: "success" | "error", text: string) => void;
   onRefreshOrders: () => Promise<void>;
 }) {
+  const defectTypes = useDefectTypes();
   const [subTab, setSubTab] = useState<"inspections" | "rules" | "polishing">("inspections");
   const [inspections, setInspections] = useState<InspectionSummary[]>([]);
   const [samplingRules, setSamplingRules] = useState<SamplingRule[]>([]);
@@ -278,7 +281,7 @@ export function MidlineQCModule({
   const [newStepMandatory, setNewStepMandatory] = useState(true);
   const [savingStep, setSavingStep] = useState(false);
 
-  const isQAManagerOrAdmin = user?.roleId === "qa_manager" || user?.roleId === "company_admin" || user?.isSuperAdmin;
+  const isQAManagerOrAdmin = user?.roleId === "QA_MANAGER" || user?.roleId === "COMPANY_ADMIN" || user?.isSuperAdmin;
 
   const loadData = async () => {
     try {
@@ -292,6 +295,9 @@ export function MidlineQCModule({
       if (inspRes.ok) {
         const data = await inspRes.json();
         setInspections(data.inspections || []);
+      } else {
+        const data = await inspRes.json().catch(() => ({}));
+        showToast("error", data.error || "Could not load midline inspections.");
       }
       if (rulesRes.ok) {
         const data = await rulesRes.json();
@@ -299,7 +305,7 @@ export function MidlineQCModule({
       }
       if (polishRes.ok) {
         const data = await polishRes.json();
-        setPolishingSteps(data.sequences || []);
+        setPolishingSteps(data.steps || []);
       }
     } catch {
       showToast("error", "Failed to load Midline QC data");
@@ -545,6 +551,7 @@ export function MidlineQCModule({
             remarks: it.remarks,
           })),
           defects: localDefects.map((d) => ({
+            id: d.id,
             pieceNumber: d.piece_number,
             defectCode: d.defect_code,
             defectCategory: d.defect_category,
@@ -765,7 +772,7 @@ export function MidlineQCModule({
           </div>
 
           <div className="flex items-center gap-2.5">
-            <button
+            {(user?.roleId === "QA_MANAGER" || user?.roleId === "QA_INSPECTOR") && <button
               onClick={() => {
                 // Pre-populate sample calculation
                 setCalculatedSampleQty(10);
@@ -775,7 +782,7 @@ export function MidlineQCModule({
             >
               <Plus className="w-4 h-4" />
               <span>Start Midline QC</span>
-            </button>
+            </button>}
             <button
               onClick={loadData}
               className="p-2 rounded-lg border border-qa-border hover:bg-qa-bg text-qa-navy transition"
@@ -890,7 +897,7 @@ export function MidlineQCModule({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-qa-text">
+                <table data-mobile-cards className="w-full text-left text-xs text-qa-text">
                   <thead className="bg-qa-bg text-qa-muted font-bold uppercase text-[10px] tracking-wider border-b border-qa-border">
                     <tr>
                       <th className="py-3 px-4">Inspection #</th>
@@ -905,19 +912,19 @@ export function MidlineQCModule({
                   <tbody className="divide-y divide-qa-border">
                     {filteredInspections.map((insp) => (
                       <tr key={insp.id} className="hover:bg-slate-50 transition">
-                        <td className="py-3 px-4">
+                        <td data-label="Inspection #" className="py-3 px-4">
                           <span className="font-mono font-bold text-qa-navy block">{insp.inspection_number}</span>
                           <span className="text-[10px] text-qa-muted">
                             {new Date(insp.created_at).toLocaleDateString()}
                           </span>
                         </td>
-                        <td className="py-3 px-4">
+                        <td data-label="Order / SKU" className="py-3 px-4">
                           <span className="font-semibold text-qa-navy block">{insp.order_number}</span>
                           <span className="text-[11px] text-qa-muted">
                             {insp.sku} — {insp.product_name}
                           </span>
                         </td>
-                        <td className="py-3 px-4">
+                        <td data-label="Sampling rule" className="py-3 px-4">
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
                             {insp.sampling_rule_type || "Configured"}
                           </span>
@@ -927,7 +934,7 @@ export function MidlineQCModule({
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono">
+                        <td data-label="Sampled pieces" className="py-3 px-4 text-center font-mono">
                           <span className="font-bold text-qa-navy">{insp.inspected_quantity}</span>
                           <div className="text-[10px] text-qa-muted flex items-center justify-center gap-1.5 mt-0.5">
                             <span className="text-emerald-700 font-bold">{insp.accepted_quantity}P</span>
@@ -935,7 +942,7 @@ export function MidlineQCModule({
                             <span className="text-red-700 font-bold">{insp.rejected_quantity}RJ</span>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-center">
+                        <td data-label="Status" className="py-3 px-4 text-center">
                           <span
                             className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                               insp.status === "approved"
@@ -952,11 +959,12 @@ export function MidlineQCModule({
                             {insp.status.replace("_", " ")}
                           </span>
                         </td>
-                        <td className="py-3 px-4">
+                        <td data-label="Inspector / Floor" className="py-3 px-4">
                           <span className="font-semibold text-qa-navy block">{insp.inspector_name || "QA Staff"}</span>
                           <span className="text-[10px] text-qa-muted">{insp.floor_name || "Factory Floor"}</span>
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td data-label="Actions" className="py-3 px-4 text-right">
+                          <a href={`/qc/inspection/${insp.id}`} className="mr-2 inline-block border border-qa-border px-2 py-1 text-[11px]">Details</a>
                           <button
                             onClick={() => openInspectionWorkspace(insp.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-qa-navy hover:bg-qa-blue text-white text-[11px] font-semibold transition"
@@ -1152,58 +1160,12 @@ export function MidlineQCModule({
             </div>
 
             <form onSubmit={handleCreateInspection} className="space-y-4">
-              {/* Order Select */}
-              <div>
-                <label className="block text-[11px] font-bold text-qa-navy uppercase tracking-wider mb-1">
-                  Production Order *
-                </label>
-                <select
-                  value={selectedOrderId}
-                  onChange={(e) => {
-                    setSelectedOrderId(e.target.value);
-                    const ord = orders.find((o) => o.id === e.target.value);
-                    if (ord && ord.items.length > 0) {
-                      setSelectedOrderItemId(ord.items[0].id);
-                    } else {
-                      setSelectedOrderItemId("");
-                    }
-                  }}
-                  required
-                  className="w-full bg-qa-bg text-qa-text text-xs rounded-lg px-3 py-2 border border-qa-border focus:ring-1 focus:ring-qa-accent"
-                >
-                  <option value="">Select Production Order...</option>
-                  {orders.map((ord) => (
-                    <option key={ord.id} value={ord.id}>
-                      {ord.order_number} ({ord.items.length} items, Total: {ord.total_quantity} pcs)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Order Item / Product Select */}
-              {selectedOrderId && (
-                <div>
-                  <label className="block text-[11px] font-bold text-qa-navy uppercase tracking-wider mb-1">
-                    Product Line Item *
-                  </label>
-                  <select
-                    value={selectedOrderItemId}
-                    onChange={(e) => setSelectedOrderItemId(e.target.value)}
-                    required
-                    className="w-full bg-qa-bg text-qa-text text-xs rounded-lg px-3 py-2 border border-qa-border focus:ring-1 focus:ring-qa-accent"
-                  >
-                    <option value="">Select Product Line...</option>
-                    {orders
-                      .find((o) => o.id === selectedOrderId)
-                      ?.items.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.sku} — {item.productName} ({item.orderedQuantity} pcs, Batch: {item.batchNumber || "N/A"})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-
+              <SearchSelect label="Production order" required value={selectedOrderId}
+                onChange={value=>{setSelectedOrderId(value);setSelectedOrderItemId(orders.find(o=>o.id===value)?.items[0]?.id||"");}}
+                options={orders.map(o=>({value:o.id,label:o.order_number,keywords:o.items.map(i=>i.sku+" "+i.productName).join(" ")}))}/>
+              {selectedOrderId && <SearchSelect label="Product line" required value={selectedOrderItemId}
+                onChange={setSelectedOrderItemId} options={(orders.find(o=>o.id===selectedOrderId)?.items||[])
+                  .map(i=>({value:i.id,label:`${i.sku} · ${i.productName} · ${i.orderedQuantity} units`}))}/>}
               {/* Sampling Rule Selection (PRD 7.3 Configurable Sampling) */}
               <div className="bg-slate-50 border border-qa-border rounded-lg p-3 space-y-2">
                 <label className="block text-[11px] font-bold text-qa-navy uppercase tracking-wider">
@@ -1281,23 +1243,11 @@ export function MidlineQCModule({
                     className="w-full bg-qa-bg text-qa-text text-xs rounded-lg px-3 py-2 border border-qa-border"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-qa-navy uppercase tracking-wider mb-1">
-                    Factory Floor
-                  </label>
-                  <select
-                    value={selectedFloorId}
-                    onChange={(e) => setSelectedFloorId(e.target.value)}
-                    className="w-full bg-qa-bg text-qa-text text-xs rounded-lg px-3 py-2 border border-qa-border"
-                  >
-                    <option value="">Default Floor</option>
-                    {floors.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} ({f.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SearchSelect label="Factory floor" value={selectedFloorId}
+                  onChange={value=>{setSelectedFloorId(value);setSelectedDeptId("");}}
+                  options={floors.map(f=>({value:f.id,label:f.name+" ("+f.code+")"}))}/>
+                <SearchSelect label="Department" value={selectedDeptId} onChange={setSelectedDeptId}
+                  options={(floors.find(f=>f.id===selectedFloorId)?.departments||[]).map(d=>({value:d.id,label:d.name+" ("+d.code+")"}))}/>
               </div>
 
               <div>
@@ -1615,6 +1565,7 @@ export function MidlineQCModule({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm tracking-tight">{activeInspection.inspection_number}</span>
+                    <a href={`/qc/tests?inspectionId=${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Record tests</a>
                     <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-800 text-slate-300">
                       Midline QC
                     </span>
@@ -1638,7 +1589,7 @@ export function MidlineQCModule({
               </div>
 
               <div className="flex items-center gap-2">
-                {isQAManagerOrAdmin && (
+                {user?.roleId === "QA_MANAGER" && activeInspection.status === "submitted" && (
                   <button
                     onClick={() => setShowApprovalModal(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition shadow-sm"
@@ -1666,7 +1617,17 @@ export function MidlineQCModule({
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {Array.from({ length: activeInspection.inspected_quantity }, (_, i) => i + 1).map((piece) => {
+                  {activeInspection.inspected_quantity > 20 ? (
+                    <label className="flex items-center gap-2 text-sm">
+                      Piece number
+                      <input type="number" min={1} max={activeInspection.inspected_quantity}
+                        value={activePiece} className="w-24 border border-qa-border bg-white px-2 py-2"
+                        onChange={(event) => {
+                          const piece = Number(event.target.value);
+                          if (Number.isInteger(piece) && piece >= 1 && piece <= activeInspection.inspected_quantity) setActivePiece(piece);
+                        }} />
+                    </label>
+                  ) : Array.from({ length: activeInspection.inspected_quantity }, (_, i) => i + 1).map((piece) => {
                     const pieceItems = localItems.filter((it) => it.piece_number === piece);
                     const pieceHasFail = pieceItems.some((it) => it.result === "fail");
                     const pieceDefects = localDefects.filter((d) => d.piece_number === piece);
@@ -1853,7 +1814,10 @@ export function MidlineQCModule({
                           <label className="block text-[10px] font-bold text-qa-muted uppercase">Defect Code</label>
                           <select
                             value={newDefectCode}
-                            onChange={(e) => setNewDefectCode(e.target.value)}
+                            onChange={(e) => {
+                              setNewDefectCode(e.target.value);
+                              setNewDefectCat(defectTypes.find(d => d.code === e.target.value)?.category || "Finishing & Polishing");
+                            }}
                             className="w-full bg-qa-bg text-qa-text text-xs rounded px-2 py-1.5 border border-qa-border"
                           >
                             <option value="FIN-01">FIN-01 (Orange Peel / Uneven Polishing)</option>
@@ -1863,6 +1827,8 @@ export function MidlineQCModule({
                             <option value="FIN-05">FIN-05 (Inadequate Cure / Tackiness)</option>
                             <option value="ASM-01">ASM-01 (Joint Gap &gt; Tolerance)</option>
                             <option value="DIM-01">DIM-01 (Dimensional Deviation)</option>
+                            <optgroup label="General defect types">{defectTypes.map(d =>
+                              <option key={d.code} value={d.code}>{d.label}</option>)}</optgroup>
                           </select>
                         </div>
                         <div>
@@ -2003,7 +1969,8 @@ export function MidlineQCModule({
                 Midline Quality Inspection
               </span>
 
-              <div className="flex items-center gap-2">
+              {(user?.roleId === "QA_MANAGER" || user?.roleId === "QA_INSPECTOR") &&
+                ["draft", "in_progress"].includes(activeInspection.status) && <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleSaveProtocol(false)}
@@ -2020,7 +1987,7 @@ export function MidlineQCModule({
                 >
                   {savingProtocol ? "Submitting..." : "Submit to QA Manager"}
                 </button>
-              </div>
+              </div>}
             </div>
           </div>
         </div>
@@ -2103,6 +2070,7 @@ export function MidlineQCModule({
           isOpen={showCameraModal}
           onClose={() => setShowCameraModal(false)}
           inspectionId={activeInspection.id}
+          stage="midline"
           orderNumber={activeInspection.order_number}
           sku={activeInspection.sku}
           productName={activeInspection.product_name}

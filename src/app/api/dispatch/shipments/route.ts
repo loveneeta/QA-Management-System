@@ -4,6 +4,7 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const createShipmentSchema = z.object({
   clearanceId: z.string().uuid(),
@@ -133,7 +134,7 @@ export async function POST(req: NextRequest) {
            FROM qc_dispatch_clearances dc
            JOIN production_orders po ON po.id = dc.order_id AND po.tenant_id = dc.tenant_id
            JOIN products p ON p.id = dc.product_id AND p.tenant_id = dc.tenant_id
-           WHERE dc.id = $1 AND dc.tenant_id = $2`,
+           WHERE dc.id = $1 AND dc.tenant_id = $2 FOR UPDATE OF dc`,
           [clearanceId, session.user.tenantId]
         );
 
@@ -153,12 +154,13 @@ export async function POST(req: NextRequest) {
         }
 
         // 2. Generate shipment sequence
+        await lockNumberSequence(client, session.user.tenantId!, "shipments");
         const year = new Date().getFullYear();
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM qc_dispatch_shipments WHERE tenant_id = $1 AND shipment_number LIKE $2`,
+          `SELECT COALESCE(MAX(substring(shipment_number from '([0-9]+)$')::bigint),0)::text as count FROM qc_dispatch_shipments WHERE tenant_id = $1 AND shipment_number LIKE $2`,
           [session.user.tenantId, `SHP-${year}-%`]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const shipmentNumber = `SHP-${year}-${seq}`;
 
         // 3. Insert shipment record (trigger validates and updates clearance + order item quantities)
@@ -188,8 +190,8 @@ export async function POST(req: NextRequest) {
         const updatedClRes = await client.query(
           `SELECT id, clearance_number, status, cleared_quantity, dispatched_quantity,
                   (cleared_quantity - dispatched_quantity) AS remaining_quantity
-           FROM qc_dispatch_clearances WHERE id = $1`,
-          [clearanceId]
+           FROM qc_dispatch_clearances WHERE id = $1 AND tenant_id=$2`,
+          [clearanceId, session.user.tenantId]
         );
         const updatedClearance = updatedClRes.rows[0];
 

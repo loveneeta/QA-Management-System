@@ -80,6 +80,11 @@ export class InMemoryRateLimiter {
     }
   }
 
+  public async cleanupExpired(): Promise<number> {
+    this.cleanup();
+    return 0;
+  }
+
   public getStats() {
     return {
       backend: "in_memory",
@@ -166,6 +171,15 @@ export class PostgresRateLimiter {
       // ignore
     }
     this.localFallback.reset(key);
+  }
+
+  public async cleanupExpired(): Promise<number> {
+    try {
+      const res = await appPool.query("DELETE FROM rate_limit_entries WHERE expires_at < NOW();");
+      return res.rowCount || 0;
+    } catch {
+      return 0;
+    }
   }
 
   public getStats() {

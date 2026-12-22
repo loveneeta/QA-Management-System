@@ -133,7 +133,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("POST /api/qc/polishing-sequences error:", error);
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.errors }, { status: 400 });
+      return NextResponse.json({ error: error.issues }, { status: 400 });
     }
     return NextResponse.json({ error: error.message || "Failed to create polishing sequence step" }, { status: 500 });
   }

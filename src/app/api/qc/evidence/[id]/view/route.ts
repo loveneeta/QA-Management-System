@@ -1,14 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { hasPermission } from "@/lib/auth/roles";
 import { withTenantContext } from "@/db";
 import { getTenantFile } from "@/lib/storage";
+import { recordAuditEvent } from "@/lib/audit";
 import path from "path";
+
+const SAFE_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function sanitizeFilename(name: string): string {
+  return path.basename(name || "evidence.jpg").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "evidence.jpg";
+}
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: evidenceId } = await params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(evidenceId)) {
+    return NextResponse.json({ error: "Invalid evidence ID." }, { status: 400 });
+  }
+
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -19,10 +31,30 @@ export async function GET(
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
-  const { searchParams } = new URL(req.url);
-  const variant = searchParams.get("variant") === "original" ? "original" : "watermarked";
+  // RBAC: Must have a valid QC/audit/evidence read permission (blocks EMPLOYEE_REPORTER / INTEGRATION_SERVICE)
+  const canReadEvidence =
+    session.user.isSuperAdmin ||
+    hasPermission(session.user.roleId, "qc:read_all") ||
+    hasPermission(session.user.roleId, "qc:read_assigned") ||
+    hasPermission(session.user.roleId, "evidence:capture") ||
+    hasPermission(session.user.roleId, "reports:read_all") ||
+    hasPermission(session.user.roleId, "reports:view_all");
 
-  // If requesting raw original un-watermarked photo, restrict to privileged roles
+  if (!canReadEvidence) {
+    return NextResponse.json(
+      { error: "Forbidden: Insufficient permissions to view QC evidence." },
+      { status: 403 }
+    );
+  }
+
+  const { searchParams } = new URL(req.url);
+  const rawVariant = searchParams.get("variant") || "watermarked";
+  const variant =
+    rawVariant === "original" || rawVariant === "thumbnail" || rawVariant === "derivative"
+      ? rawVariant
+      : "watermarked";
+
+  // If requesting raw original un-watermarked photo, restrict strictly to privileged roles
   if (variant === "original") {
     const privilegedRoles = ["QA_MANAGER", "COMPANY_ADMIN", "AUDITOR", "PLATFORM_SUPER_ADMIN"];
     if (!privilegedRoles.includes(session.user.roleId) && !session.user.isSuperAdmin) {
@@ -43,7 +75,8 @@ export async function GET(
       const res = await client.query(
         `SELECT id, tenant_id, inspection_id, file_name, mime_type,
                 original_file_path, watermarked_file_path,
-                sha256_original, sha256_watermarked
+                derivative_file_path, thumbnail_file_path,
+                sha256_original, sha256_watermarked, sha256_derivative
          FROM qc_evidence
          WHERE tenant_id = $1 AND id = $2`,
         [session.user.tenantId, evidenceId]
@@ -56,12 +89,23 @@ export async function GET(
     return NextResponse.json({ error: "Evidence not found or access denied." }, { status: 404 });
   }
 
-  const targetPath =
-    variant === "original" ? evidenceRecord.original_file_path : evidenceRecord.watermarked_file_path;
-  const expectedHash =
-    variant === "original" ? evidenceRecord.sha256_original : evidenceRecord.sha256_watermarked;
+  let targetPath = evidenceRecord.watermarked_file_path;
+  let expectedHash: string | null = evidenceRecord.sha256_watermarked;
+  let contentType = SAFE_IMAGE_MIMES.has(evidenceRecord.mime_type) ? evidenceRecord.mime_type : "image/jpeg";
 
-  // Extract fileName from fileUrl (/storage/evidence/<inspId>/<tenantId>/<fileName>)
+  if (variant === "original") {
+    targetPath = evidenceRecord.original_file_path;
+    expectedHash = evidenceRecord.sha256_original;
+  } else if (variant === "thumbnail" && evidenceRecord.thumbnail_file_path) {
+    targetPath = evidenceRecord.thumbnail_file_path;
+    expectedHash = null; // thumbnails are non-evidentiary presentation assets
+    contentType = "image/webp";
+  } else if (variant === "derivative" && evidenceRecord.derivative_file_path) {
+    targetPath = evidenceRecord.derivative_file_path;
+    expectedHash = evidenceRecord.sha256_derivative || null;
+    contentType = "image/webp";
+  }
+
   const safeFileName = path.basename(targetPath);
   const subfolder = `evidence/${evidenceRecord.inspection_id}`;
 
@@ -76,22 +120,46 @@ export async function GET(
   }
 
   // CRYPTOGRAPHIC INTEGRITY CHECK: Fail closed if file checksum doesn't match recorded hash
-  if (fileData.sha256Checksum !== expectedHash) {
+  if (expectedHash && fileData.sha256Checksum !== expectedHash) {
+    await recordAuditEvent({
+      tenantId: session.user.tenantId,
+      userId: session.user.userId,
+      actorRole: session.user.roleId,
+      action: "EVIDENCE_INTEGRITY_MISMATCH",
+      entityType: "qc_evidence",
+      entityId: evidenceRecord.id,
+      changes: { variant, expectedHash, actualHash: fileData.sha256Checksum },
+    }).catch(() => {});
+
     return NextResponse.json(
       { error: "Evidence integrity failure: SHA-256 checksum mismatch (potential storage corruption/tampering)." },
       { status: 500 }
     );
   }
 
+  if (variant === "original") {
+    await recordAuditEvent({
+      tenantId: session.user.tenantId,
+      userId: session.user.userId,
+      actorRole: session.user.roleId,
+      action: "EVIDENCE_ORIGINAL_VIEWED",
+      entityType: "qc_evidence",
+      entityId: evidenceRecord.id,
+      changes: { inspectionId: evidenceRecord.inspection_id, variant },
+    }).catch(() => {});
+  }
+
+  const downloadName = sanitizeFilename(evidenceRecord.file_name);
+
   return new NextResponse(new Uint8Array(fileData.buffer), {
     status: 200,
     headers: {
-      "Content-Type": evidenceRecord.mime_type || "image/jpeg",
+      "Content-Type": contentType,
       "Cache-Control": "private, no-cache, no-store, must-revalidate",
-      "Pragma": "no-cache",
-      "Expires": "0",
+      Pragma: "no-cache",
+      Expires: "0",
       "X-Content-Type-Options": "nosniff",
-      "Content-Disposition": `inline; filename="${evidenceRecord.file_name}"`,
+      "Content-Disposition": `inline; filename="${downloadName}"`,
     },
   });
 }

@@ -4,13 +4,14 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const createClearanceSchema = z.object({
   inspectionId: z.string().uuid(),
   clearedQuantity: z.number().int().min(1),
-  packagingVerified: z.boolean().default(true),
-  labelingVerified: z.boolean().default(true),
-  customerRequirementsVerified: z.boolean().default(true),
+  packagingVerified: z.literal(true),
+  labelingVerified: z.literal(true),
+  customerRequirementsVerified: z.literal(true),
   notes: z.string().optional(),
 });
 
@@ -142,7 +143,7 @@ export async function POST(req: NextRequest) {
            FROM qc_inspections qi
            JOIN production_orders po ON po.id = qi.order_id AND po.tenant_id = qi.tenant_id
            JOIN production_order_items poi ON poi.id = qi.order_item_id AND poi.tenant_id = qi.tenant_id
-           WHERE qi.id = $1 AND qi.tenant_id = $2`,
+           WHERE qi.id = $1 AND qi.tenant_id = $2 FOR UPDATE OF qi`,
           [inspectionId, session.user.tenantId]
         );
 
@@ -163,12 +164,15 @@ export async function POST(req: NextRequest) {
         }
 
         // 2. Generate Clearance Sequence
+        await client.query("SELECT 1 FROM qc_dispatch_clearances WHERE tenant_id=$1 AND inspection_id=$2", [session.user.tenantId,inspectionId])
+          .then(r=>{if(r.rowCount) throw new Error("A clearance already exists for this inspection.");});
+        await lockNumberSequence(client, session.user.tenantId!, "clearances");
         const year = new Date().getFullYear();
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
+          `SELECT COALESCE(MAX(substring(clearance_number from '([0-9]+)$')::bigint),0)::text as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
           [session.user.tenantId, `DSP-${year}-%`]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const clearanceNumber = `DSP-${year}-${seq}`;
 
         // 3. Insert clearance record

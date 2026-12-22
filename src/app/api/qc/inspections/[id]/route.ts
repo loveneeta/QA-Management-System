@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
+import { assignedInspectionScope } from "@/lib/auth/inspection-scope";
 import { recordAuditEvent } from "@/lib/audit";
 
 const updateInspectionItemSchema = z.object({
@@ -13,6 +14,7 @@ const updateInspectionItemSchema = z.object({
 });
 
 const defectInputSchema = z.object({
+  id: z.string().uuid().optional(),
   pieceNumber: z.number().int().min(1).max(10000),
   defectCode: z.string().min(2).max(50),
   defectCategory: z.string().min(2).max(100),
@@ -38,6 +40,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: inspectionId } = await params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inspectionId)) {
+    return NextResponse.json({ error: "Invalid inspection ID." }, { status: 400 });
+  }
+
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -48,6 +54,21 @@ export async function GET(
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
+  // BUG-007 FIX: Enforce RBAC read permission (blocks EMPLOYEE_REPORTER / INTEGRATION_SERVICE)
+  const canReadAll =
+    session.user.isSuperAdmin ||
+    hasPermission(session.user.roleId, "qc:read_all") ||
+    hasPermission(session.user.roleId, "reports:read_all") ||
+    hasPermission(session.user.roleId, "reports:view_all");
+  const canReadAssigned = hasPermission(session.user.roleId, "qc:read_assigned");
+
+  if (!canReadAll && !canReadAssigned) {
+    return NextResponse.json(
+      { error: "Forbidden: You lack permission to view inspection details." },
+      { status: 403 }
+    );
+  }
+
   const inspection = await withTenantContext(
     {
       tenantId: session.user.tenantId,
@@ -55,7 +76,6 @@ export async function GET(
       isSuperAdmin: session.user.isSuperAdmin,
     },
     async (client) => {
-      // 1. Fetch Inspection Header
       const headerRes = await client.query(
         `SELECT qi.id, qi.stage, qi.inspection_number, qi.status,
                 qi.inspected_quantity, qi.accepted_quantity, qi.rework_quantity, qi.rejected_quantity,
@@ -78,8 +98,9 @@ export async function GET(
          LEFT JOIN users u ON u.id = qi.inspector_id
          LEFT JOIN users approver ON approver.id = qi.approved_by
          LEFT JOIN factory_floors ff ON ff.id = qi.floor_id AND ff.tenant_id = qi.tenant_id
-         WHERE qi.tenant_id = $1 AND qi.id = $2`,
-        [session.user.tenantId, inspectionId]
+         WHERE qi.tenant_id = $1 AND qi.id = $2
+         ${canReadAll ? "" : `AND ${assignedInspectionScope(session.user.roleId, 3)}`}`,
+        canReadAll ? [session.user.tenantId, inspectionId] : [session.user.tenantId, inspectionId, session.user.userId]
       );
 
       if (headerRes.rows.length === 0) {
@@ -87,7 +108,6 @@ export async function GET(
       }
       const header = headerRes.rows[0];
 
-      // 2. Fetch Inspection Checklist & Measurement Items
       const itemsRes = await client.query(
         `SELECT id, piece_number, item_name, item_type, result,
                 measured_value, nominal_value, tolerance_mm, unit, remarks
@@ -97,7 +117,6 @@ export async function GET(
         [session.user.tenantId, inspectionId]
       );
 
-      // 3. Fetch Defects & CAD Annotations
       const defectsRes = await client.query(
         `SELECT id, piece_number, defect_code, defect_category, severity,
                 description, action_recommended, cad_x, cad_y, created_at
@@ -127,6 +146,10 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: inspectionId } = await params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inspectionId)) {
+    return NextResponse.json({ error: "Invalid inspection ID." }, { status: 400 });
+  }
+
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -135,6 +158,18 @@ export async function PATCH(
   const session = await getSession(sessionId);
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
+  }
+
+  // BUG-007 FIX: Explicit RBAC permission check on PATCH
+  const canUpdate =
+    session.user.isSuperAdmin ||
+    hasPermission(session.user.roleId, "qc:update_all") ||
+    hasPermission(session.user.roleId, "qc:update_assigned");
+  if (!canUpdate) {
+    return NextResponse.json(
+      { error: "Forbidden: You lack permission to modify inspections." },
+      { status: 403 }
+    );
   }
 
   let body: unknown;
@@ -151,124 +186,199 @@ export async function PATCH(
 
   const { items, defects, acceptedQuantity, reworkQuantity, rejectedQuantity, notes, submit } = parsed.data;
 
-  const result = await withTenantContext(
-    {
-      tenantId: session.user.tenantId,
-      userId: session.user.userId,
-      isSuperAdmin: session.user.isSuperAdmin,
-    },
-    async (client) => {
-      // 1. Fetch current inspection
-      const inspCheck = await client.query(
-        `SELECT id, status, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity
-         FROM qc_inspections
-         WHERE id = $1 AND tenant_id = $2`,
-        [inspectionId, session.user.tenantId]
-      );
-
-      if (inspCheck.rows.length === 0) {
-        throw new Error("Inspection not found in this company.");
-      }
-      const current = inspCheck.rows[0];
-
-      // Block modification of already approved or rejected inspections
-      if (current.status === "approved" || current.status === "rejected") {
-        throw new Error("Immutable record: Approved or rejected inspection records cannot be modified.");
-      }
-
-      // 2. Update Checklist / Measurement Items
-      if (items && items.length > 0) {
-        for (const it of items) {
-          // Automatic tolerance check: If measured value deviates beyond tolerance, mark as fail
-          await client.query(
-            `UPDATE qc_inspection_items
-             SET result = CASE 
-                            WHEN item_type = 'measurement' AND measured_value IS NOT NULL AND tolerance_mm IS NOT NULL AND nominal_value IS NOT NULL
-                                 AND ABS($1 - nominal_value) > tolerance_mm THEN 'fail'
-                            ELSE $2
-                          END,
-                 measured_value = COALESCE($1, measured_value),
-                 remarks = COALESCE($3, remarks)
-             WHERE id = $4 AND inspection_id = $5 AND tenant_id = $6`,
-            [it.measuredValue ?? null, it.result, it.remarks || null, it.id, inspectionId, session.user.tenantId]
-          );
-        }
-      }
-
-      // 3. Replace or Insert Defects
-      if (defects !== undefined) {
-        // Clear previous draft defects for this inspection
-        await client.query(
-          "DELETE FROM qc_defects WHERE inspection_id = $1 AND tenant_id = $2",
+  let result;
+  try {
+    result = await withTenantContext(
+      {
+        tenantId: session.user.tenantId,
+        userId: session.user.userId,
+        isSuperAdmin: session.user.isSuperAdmin,
+      },
+      async (client) => {
+        const inspCheck = await client.query(
+          `SELECT id, status, inspector_id, product_id, stage, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity
+           FROM qc_inspections
+           WHERE id = $1 AND tenant_id = $2
+           FOR UPDATE`,
           [inspectionId, session.user.tenantId]
         );
 
-        for (const def of defects) {
-          await client.query(
-            `INSERT INTO qc_defects (
-               tenant_id, inspection_id, piece_number, defect_code, defect_category,
-               severity, description, action_recommended, cad_x, cad_y
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-            [
-              session.user.tenantId,
-              inspectionId,
-              def.pieceNumber,
-              def.defectCode.toUpperCase(),
-              def.defectCategory,
-              def.severity,
-              def.description,
-              def.actionRecommended,
-              def.cadX || null,
-              def.cadY || null,
-            ]
-          );
+        if (inspCheck.rows.length === 0) {
+          throw new Error("NOT_FOUND:Inspection not found in this company.");
         }
-      }
+        const current = inspCheck.rows[0];
+        const canUpdateAll = hasPermission(session.user.roleId, "qc:update_all") || session.user.isSuperAdmin;
+        if (!canUpdateAll && current.inspector_id !== session.user.userId) {
+          throw new Error("FORBIDDEN:This inspection is not assigned to you.");
+        }
 
-      // 4. Calculate Quantities & Invariant Check
-      const finalAccepted = acceptedQuantity !== undefined ? acceptedQuantity : current.accepted_quantity;
-      const finalRework = reworkQuantity !== undefined ? reworkQuantity : current.rework_quantity;
-      const finalRejected = rejectedQuantity !== undefined ? rejectedQuantity : current.rejected_quantity;
-
-      if (submit) {
-        // QUANTITY INVARIANT: accepted + rework + rejected == inspected_quantity (5)
-        const total = finalAccepted + finalRework + finalRejected;
-        if (total !== current.inspected_quantity) {
+        // Block modification of submitted, under_review, approved, rework_required, or rejected inspections
+        if (["submitted", "under_review", "approved", "rework_required", "rejected"].includes(current.status)) {
           throw new Error(
-            `Quantity Invariant Violation: accepted (${finalAccepted}) + rework (${finalRework}) + rejected (${finalRejected}) = ${total}, must equal inspected pieces (${current.inspected_quantity}).`
+            "IMMUTABLE:Submitted or decided inspection records cannot be modified directly. Submit an amendment request."
           );
         }
+
+        if (items && items.length > 0) {
+          for (const it of items) {
+            await client.query(
+              `UPDATE qc_inspection_items
+               SET result = CASE 
+                              WHEN item_type = 'measurement' AND $1::numeric IS NOT NULL AND tolerance_mm IS NOT NULL AND nominal_value IS NOT NULL
+                                   AND ABS($1::numeric - nominal_value) > tolerance_mm THEN 'fail'
+                              ELSE $2
+                            END,
+                   measured_value = COALESCE($1, measured_value),
+                   remarks = COALESCE($3, remarks)
+               WHERE id = $4 AND inspection_id = $5 AND tenant_id = $6`,
+              [it.measuredValue ?? null, it.result, it.remarks || null, it.id, inspectionId, session.user.tenantId]
+            );
+          }
+        }
+
+        if (defects !== undefined) {
+          const retained=defects.flatMap(d=>d.id?[d.id]:[]);
+          const existing=await client.query("SELECT id FROM qc_defects WHERE inspection_id=$1 AND tenant_id=$2",[inspectionId,session.user.tenantId]);
+          const ids=new Set(existing.rows.map(r=>r.id));
+          if (new Set(retained).size!==retained.length || retained.some(id=>!ids.has(id))) {
+            throw new Error("INVALID:Invalid or duplicate defect reference.");
+          }
+          const removed=existing.rows.map(r=>r.id).filter(id=>!retained.includes(id));
+          if (removed.length) {
+            const linked=await client.query(
+              `SELECT 1 FROM qc_evidence WHERE tenant_id=$1 AND defect_id=ANY($2::uuid[])
+               UNION ALL SELECT 1 FROM rework_orders WHERE tenant_id=$1 AND defect_id=ANY($2::uuid[])
+               UNION ALL SELECT 1 FROM qc_rejections WHERE tenant_id=$1 AND defect_id=ANY($2::uuid[]) LIMIT 1`,
+              [session.user.tenantId,removed]
+            );
+            if(linked.rowCount) throw new Error("INVALID:A defect linked to evidence or a disposition cannot be removed.");
+            await client.query("DELETE FROM qc_defects WHERE inspection_id=$1 AND tenant_id=$2 AND id=ANY($3::uuid[])",
+              [inspectionId,session.user.tenantId,removed]);
+          }
+
+          for (const def of defects) {
+            if(def.pieceNumber>current.inspected_quantity) throw new Error("INVALID:Defect piece exceeds inspected quantity.");
+            if(def.id) {
+              await client.query(
+                `UPDATE qc_defects SET piece_number=$1,defect_code=$2,defect_category=$3,severity=$4,
+                  description=$5,action_recommended=$6,cad_x=$7,cad_y=$8
+                  WHERE id=$9 AND inspection_id=$10 AND tenant_id=$11`,
+                [def.pieceNumber,def.defectCode.toUpperCase(),def.defectCategory,def.severity,def.description,
+                  def.actionRecommended,def.cadX??null,def.cadY??null,def.id,inspectionId,session.user.tenantId]
+              );
+              continue;
+            }
+            await client.query(
+              `INSERT INTO qc_defects (
+                 tenant_id, inspection_id, piece_number, defect_code, defect_category,
+                 severity, description, action_recommended, cad_x, cad_y
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+              [
+                session.user.tenantId,
+                inspectionId,
+                def.pieceNumber,
+                def.defectCode.toUpperCase(),
+                def.defectCategory,
+                def.severity,
+                def.description,
+                def.actionRecommended,
+                def.cadX ?? null,
+                def.cadY ?? null,
+              ]
+            );
+          }
+        }
+
+        const finalAccepted = acceptedQuantity !== undefined ? acceptedQuantity : current.accepted_quantity;
+        const finalRework = reworkQuantity !== undefined ? reworkQuantity : current.rework_quantity;
+        const finalRejected = rejectedQuantity !== undefined ? rejectedQuantity : current.rejected_quantity;
+
+        if (submit) {
+          const total = finalAccepted + finalRework + finalRejected;
+          if (total !== current.inspected_quantity) {
+            throw new Error(
+              `INVALID:Quantity Invariant Violation: accepted (${finalAccepted}) + rework (${finalRework}) + rejected (${finalRejected}) = ${total}, must equal inspected pieces (${current.inspected_quantity}).`
+            );
+          }
+          const evidence = await client.query(
+            `SELECT count(*)::int total,
+              count(*) FILTER (WHERE evidence_type='defect_photo')::int defects
+             FROM qc_evidence WHERE tenant_id=$1 AND inspection_id=$2
+               AND evidence_type IN ('inspection_photo','defect_photo')`,
+            [session.user.tenantId, inspectionId]
+          );
+          if (evidence.rows[0].total < 1) throw new Error("MISSING_EVIDENCE:At least one uploaded inspection photo is required.");
+          if (finalRework + finalRejected > 0 && evidence.rows[0].defects < 1) {
+            throw new Error("MISSING_EVIDENCE:Rework or rejection requires a defect photo.");
+          }
+          const requiredPhotos = await client.query(
+            `SELECT photo_code FROM (SELECT DISTINCT ON (t.photo_code) t.photo_code,t.required,t.active
+              FROM qc_photo_templates t JOIN products p ON p.category_id=t.category_id AND p.tenant_id=t.tenant_id
+              WHERE t.tenant_id=$1 AND p.id=$2 AND t.stage=$3 ORDER BY t.photo_code,t.version DESC) latest
+             WHERE required AND active`, [session.user.tenantId,current.product_id,current.stage]
+          );
+          if (requiredPhotos.rowCount) {
+            const captured = await client.query(
+              `SELECT DISTINCT photo_category FROM qc_evidence WHERE tenant_id=$1 AND inspection_id=$2
+               AND photo_category IS NOT NULL`, [session.user.tenantId,inspectionId]
+            );
+            const categories = new Set(captured.rows.map(row => row.photo_category));
+            const missing = requiredPhotos.rows.filter(row => !categories.has(row.photo_code));
+            if (missing.length) throw new Error(`MISSING_EVIDENCE:Required photo categories missing: ${missing.map(row => row.photo_code).join(', ')}`);
+          }
+          const requiredTests = await client.query(
+            `SELECT t.test_code,r.id result_id,r.result FROM
+              (SELECT DISTINCT ON (template.test_code) template.id,template.test_code,template.required,template.published
+               FROM qc_test_templates template JOIN products p ON p.category_id=template.category_id AND p.tenant_id=template.tenant_id
+               WHERE template.tenant_id=$1 AND p.id=$2 AND template.stage=$3
+               ORDER BY template.test_code,template.version DESC) t
+             LEFT JOIN qc_product_test_configs cfg ON cfg.tenant_id=$1 AND cfg.product_id=$2 AND cfg.template_id=t.id
+             LEFT JOIN qc_test_results r ON r.tenant_id=$1 AND r.inspection_id=$4 AND r.template_id=t.id
+             WHERE t.required AND t.published AND coalesce(cfg.enabled,true)`,
+            [session.user.tenantId,current.product_id,current.stage,inspectionId]
+          );
+          const missingTests = requiredTests.rows.filter(row => !row.result_id || row.result === 'na');
+          if (missingTests.length) throw new Error(`MISSING_EVIDENCE:Required product tests missing: ${missingTests.map(row => row.test_code).join(', ')}`);
+        }
+
+        const nextStatus = submit ? "submitted" : "in_progress";
+        const submittedAt = submit ? new Date() : null;
+
+        const updateRes = await client.query(
+          `UPDATE qc_inspections
+           SET accepted_quantity = $1,
+               rework_quantity = $2,
+               rejected_quantity = $3,
+               notes = COALESCE($4, notes),
+               status = $5,
+               submitted_at = CASE WHEN $6::timestamptz IS NOT NULL THEN $6::timestamptz ELSE submitted_at END,
+               updated_at = NOW()
+           WHERE id = $7 AND tenant_id = $8
+           RETURNING id, inspection_number, status, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity, submitted_at, updated_at`,
+          [
+            finalAccepted,
+            finalRework,
+            finalRejected,
+            notes || null,
+            nextStatus,
+            submittedAt,
+            inspectionId,
+            session.user.tenantId,
+          ]
+        );
+
+        return updateRes.rows[0];
       }
-
-      const nextStatus = submit ? "submitted" : "in_progress";
-      const submittedAt = submit ? new Date() : null;
-
-      const updateRes = await client.query(
-        `UPDATE qc_inspections
-         SET accepted_quantity = $1,
-             rework_quantity = $2,
-             rejected_quantity = $3,
-             notes = COALESCE($4, notes),
-             status = $5,
-             submitted_at = CASE WHEN $6::timestamptz IS NOT NULL THEN $6::timestamptz ELSE submitted_at END,
-             updated_at = NOW()
-         WHERE id = $7 AND tenant_id = $8
-         RETURNING id, inspection_number, status, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity, submitted_at, updated_at`,
-        [
-          finalAccepted,
-          finalRework,
-          finalRejected,
-          notes || null,
-          nextStatus,
-          submittedAt,
-          inspectionId,
-          session.user.tenantId,
-        ]
-      );
-
-      return updateRes.rows[0];
-    }
-  );
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Failed to update inspection.";
+    if (msg.startsWith("NOT_FOUND:")) return NextResponse.json({ error: msg.slice(10) }, { status: 404 });
+    if (msg.startsWith("IMMUTABLE:")) return NextResponse.json({ error: msg.slice(10) }, { status: 409 });
+    if (msg.startsWith("INVALID:")) return NextResponse.json({ error: msg.slice(8) }, { status: 400 });
+    if (msg.startsWith("FORBIDDEN:")) return NextResponse.json({ error: msg.slice(10) }, { status: 403 });
+    if (msg.startsWith("MISSING_EVIDENCE:")) return NextResponse.json({ error: msg.slice(17) }, { status: 422 });
+    throw err;
+  }
 
   if (submit) {
     await recordAuditEvent({
@@ -283,7 +393,7 @@ export async function PATCH(
         reworkQuantity: result.rework_quantity,
         rejectedQuantity: result.rejected_quantity,
       },
-      ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1",
+      ipAddress: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1",
     });
   }
 

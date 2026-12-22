@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { SearchSelect } from "./SearchSelect";
 import { CameraEvidenceModal } from "./CameraEvidenceModal";
 import { EvidenceViewerModal, EvidenceItem } from "./EvidenceViewerModal";
 import {
@@ -137,7 +140,7 @@ interface FinalQCInspection {
   id: string;
   inspection_number: string;
   stage: string;
-  status: "draft" | "in_progress" | "completed" | "approved" | "rejected";
+  status: "draft" | "in_progress" | "submitted" | "completed" | "approved" | "rejected" | "rework_required";
   inspected_quantity: number;
   accepted_quantity: number;
   rework_quantity: number;
@@ -170,6 +173,7 @@ export function FinalQCModule({
   showToast: (type: "success" | "error", text: string) => void;
   onRefreshOrders?: () => void;
 }) {
+  const router = useRouter();
   const notify = (msg: string, type: "success" | "error" = "success") => showToast(type, msg);
   const [activeSubTab, setActiveSubTab] = useState<"clearances" | "inspections" | "shipments">("clearances");
   const [loading, setLoading] = useState(false);
@@ -203,6 +207,7 @@ export function FinalQCModule({
   // Manager Approval State
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [approvalNotes, setApprovalNotes] = useState("");
+  const [verified, setVerified] = useState([false,false,false]);
   const [approvalAction, setApprovalAction] = useState<"approve" | "reject">("approve");
   const [submittingApproval, setSubmittingApproval] = useState(false);
 
@@ -221,8 +226,6 @@ export function FinalQCModule({
     user?.roleId === "QA_MANAGER" ||
     user?.roleId === "PRODUCTION_SUPERVISOR";
   const canPerformQC =
-    user?.isSuperAdmin ||
-    user?.roleId === "COMPANY_ADMIN" ||
     user?.roleId === "QA_MANAGER" ||
     user?.roleId === "QA_INSPECTOR";
 
@@ -284,15 +287,18 @@ export function FinalQCModule({
 
     setCreatingInspection(true);
     try {
+      const order = orders.find(o => o.items.some(i => i.id === newOrderLineId));
+      if (!order) throw new Error("Select a valid production order line.");
       const res = await fetch("/api/qc/inspections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          orderLineId: newOrderLineId,
+          orderId: order.id,
+          orderItemId: newOrderLineId,
           stage: "final",
           floorId: newFloorId || undefined,
           departmentId: newDepartmentId || undefined,
-          sampleSize: Number(newSampleSize) || 10,
+          inspectedQuantity: Number(newSampleSize) || 1,
         }),
       });
 
@@ -301,10 +307,11 @@ export function FinalQCModule({
         throw new Error(data.error || "Failed to create Final QC inspection");
       }
 
-      notify(`Final QC Inspection ${data.inspection.inspectionNumber} created successfully`, "success");
+      notify(`Final QC Inspection ${data.inspection.inspection_number} created successfully`, "success");
       setNewInspectionModalOpen(false);
       reloadAll();
       if (onRefreshOrders) onRefreshOrders();
+      router.push(`/qc/inspection/${data.inspection.id}`);
     } catch (err: any) {
       notify(err.message, "error");
     } finally {
@@ -322,8 +329,11 @@ export function FinalQCModule({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: approvalAction,
+          decision: approvalAction === "approve" ? "approved" : "rejected",
           notes: approvalNotes || undefined,
+          packagingVerified: verified[0],
+          labelingVerified: verified[1],
+          customerRequirementsVerified: verified[2],
         }),
       });
 
@@ -742,7 +752,7 @@ export function FinalQCModule({
           ) : (
             <div className="bg-white border border-qa-border rounded-xl shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table data-mobile-cards className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-qa-border text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
                     <tr>
                       <th className="px-4 py-3">Inspection #</th>
@@ -759,10 +769,10 @@ export function FinalQCModule({
                   <tbody className="divide-y divide-slate-100">
                     {inspections.map((insp) => {
                       const canApprove =
-                        canClearDispatch && (insp.status === "completed" || insp.status === "in_progress");
+                        user?.roleId === "QA_MANAGER" && insp.status === "submitted";
                       return (
                         <tr key={insp.id} className="hover:bg-slate-50/80 transition">
-                          <td className="px-4 py-3">
+                          <td data-label="Inspection #" className="px-4 py-3">
                             <div className="font-mono font-bold text-qa-navy flex items-center gap-1.5">
                               <PackageCheck className="w-3.5 h-3.5 text-qa-accent" />
                               <span>{insp.inspection_number}</span>
@@ -771,7 +781,7 @@ export function FinalQCModule({
                               {new Date(insp.created_at).toLocaleDateString()}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td data-label="Order & Product" className="px-4 py-3">
                             <div className="font-bold text-slate-800">{insp.product_name}</div>
                             <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
                               <span className="font-mono font-semibold text-qa-accent">{insp.sku}</span>
@@ -779,19 +789,19 @@ export function FinalQCModule({
                               <span>PO #{insp.order_number}</span>
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-slate-700">
+                          <td data-label="Sample size" className="px-4 py-3 text-center font-bold text-slate-700">
                             {insp.inspected_quantity}
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-emerald-700 bg-emerald-50/40">
+                          <td data-label="Accepted" className="px-4 py-3 text-center font-bold text-emerald-700 bg-emerald-50/40">
                             {insp.accepted_quantity}
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-orange-700 bg-orange-50/40">
+                          <td data-label="Rework" className="px-4 py-3 text-center font-bold text-orange-700 bg-orange-50/40">
                             {insp.rework_quantity}
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-red-700 bg-red-50/40">
+                          <td data-label="Rejected" className="px-4 py-3 text-center font-bold text-red-700 bg-red-50/40">
                             {insp.rejected_quantity}
                           </td>
-                          <td className="px-4 py-3">
+                          <td data-label="Status" className="px-4 py-3">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                                 insp.status === "approved"
@@ -808,13 +818,16 @@ export function FinalQCModule({
                               {insp.status.replace("_", " ")}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-slate-600">
+                          <td data-label="Inspector" className="px-4 py-3 text-slate-600">
                             <div className="font-medium">{insp.inspector_name}</div>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td data-label="Actions" className="px-4 py-3 text-right">
                             <div className="flex items-center justify-end gap-2">
+                              <Link href={`/qc/inspection/${insp.id}`} className="rounded-lg border px-3 py-2 text-xs font-semibold text-qa-navy">
+                                {canPerformQC && ["draft","in_progress"].includes(insp.status) ? "Open checklist" : "View checklist"}
+                              </Link>
                               {/* Camera Evidence Button */}
-                              <button
+                              {canPerformQC && <button
                                 onClick={() => {
                                   setActiveInspectionForCamera(insp);
                                   setCameraModalOpen(true);
@@ -823,7 +836,7 @@ export function FinalQCModule({
                                 className="p-1.5 text-slate-500 hover:text-qa-accent hover:bg-slate-100 rounded-lg transition"
                               >
                                 <Camera className="w-4 h-4" />
-                              </button>
+                              </button>}
 
                               {/* Manager Clearance Gate Approval */}
                               {canApprove && (
@@ -831,7 +844,7 @@ export function FinalQCModule({
                                   onClick={() => {
                                     setSelectedInspection(insp);
                                     setApprovalAction("approve");
-                                    setApprovalModalOpen(true);
+                                    setVerified([false,false,false]);setApprovalModalOpen(true);
                                   }}
                                   className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-bold shadow-sm inline-flex items-center gap-1 transition"
                                 >
@@ -959,54 +972,14 @@ export function FinalQCModule({
             </div>
 
             <form onSubmit={handleCreateInspection} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Production Order Line <span className="text-red-500">*</span>
-                </label>
-                <select
-                  value={newOrderLineId}
-                  onChange={(e) => {
-                    setNewOrderLineId(e.target.value);
-                    // auto sample size to line quantity
-                    const selected = orders
-                      .flatMap((o) => o.items)
-                      .find((i) => i.id === e.target.value);
-                    if (selected) {
-                      setNewSampleSize(selected.orderedQuantity);
-                    }
-                  }}
-                  required
-                  className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-qa-accent/20"
-                >
-                  <option value="">Select order line...</option>
-                  {orders.map((o) => (
-                    <optgroup key={o.id} label={`PO #${o.order_number} (${o.customer_name || "General"})`}>
-                      {o.items.map((i) => (
-                        <option key={i.id} value={i.id}>
-                          {i.productName} ({i.sku}) — Qty: {i.orderedQuantity} [Status: {i.status}]
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </div>
-
+              <SearchSelect label="Production order line" required value={newOrderLineId}
+                onChange={value=>{setNewOrderLineId(value);const item=orders.flatMap(o=>o.items).find(i=>i.id===value);
+                  if(item)setNewSampleSize(item.orderedQuantity);}}
+                options={orders.flatMap(o=>o.items.map(i=>({value:i.id,label:o.order_number+" · "+i.sku+" · "+i.productName})))}/>
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Floor Location</label>
-                  <select
-                    value={newFloorId}
-                    onChange={(e) => setNewFloorId(e.target.value)}
-                    className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white"
-                  >
-                    {floors.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} ({f.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
+                <SearchSelect label="Floor location" value={newFloorId}
+                  onChange={value=>{setNewFloorId(value);setNewDepartmentId("");}}
+                  options={floors.map(f=>({value:f.id,label:f.name+" ("+f.code+")"}))}/>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Sample Size (Units) <span className="text-red-500">*</span>
@@ -1022,19 +995,15 @@ export function FinalQCModule({
                 </div>
               </div>
 
+              <SearchSelect label="Department" value={newDepartmentId} onChange={setNewDepartmentId}
+                options={(floors.find(f=>f.id===newFloorId)?.departments||[]).map(d=>({value:d.id,label:d.name+" ("+d.code+")"}))}/>
               {/* PRD 8.3 Auto Injected Checkpoints Notice */}
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5 text-xs text-slate-600">
                 <div className="font-bold text-slate-800 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-qa-accent" />
                   <span>Final QC Inspection Criteria</span>
                 </div>
-                <ul className="text-[11px] list-disc list-inside space-y-0.5 text-slate-600">
-                  <li>Surface finish, sheen level & color uniformity</li>
-                  <li>Joinery & dimensional tolerances (±2.0mm)</li>
-                  <li>Hardware stability, level & wobble-free seating</li>
-                  <li>Drop-test approved packaging & corner protection</li>
-                  <li>Legible barcode shipping labels & PO markings</li>
-                </ul>
+                <p>Use the product checklist and approved test procedures for this inspection. Record required photos before submitting for review.</p>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
@@ -1241,6 +1210,12 @@ export function FinalQCModule({
                   className="w-full text-xs border border-slate-300 rounded-lg p-2.5"
                 />
               </div>
+              {approvalAction==="approve"&&<fieldset className="space-y-2 border p-3 text-sm">
+                <legend className="font-semibold">Confirm before clearance</legend>
+                {["Packaging verified","Labeling verified","Customer requirements verified"].map((label,i)=><label key={label} className="flex items-center gap-2">
+                  <input type="checkbox" checked={verified[i]} onChange={e=>setVerified(v=>v.map((x,k)=>k===i?e.target.checked:x))}/>{label}
+                </label>)}
+              </fieldset>}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
@@ -1253,7 +1228,7 @@ export function FinalQCModule({
                 <button
                   type="button"
                   onClick={handleApproveInspection}
-                  disabled={submittingApproval}
+                  disabled={submittingApproval||(approvalAction==="approve"&&!verified.every(Boolean))}
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-md transition disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {submittingApproval && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
@@ -1274,6 +1249,7 @@ export function FinalQCModule({
             setActiveInspectionForCamera(null);
           }}
           inspectionId={activeInspectionForCamera.id}
+          stage="final"
           orderNumber={activeInspectionForCamera.order_number}
           sku={activeInspectionForCamera.sku}
           productName={activeInspectionForCamera.product_name}

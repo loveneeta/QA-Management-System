@@ -7,6 +7,7 @@ import { processAndSaveEvidence } from "../src/lib/evidence";
 import { getTenantFile } from "../src/lib/storage";
 import path from "path";
 import fs from "fs/promises";
+import sharp from "sharp";
 
 async function runM5Tests() {
   console.log("\n=======================================================");
@@ -138,10 +139,8 @@ async function runM5Tests() {
     console.log("\n--- 2. Dual-Copy Evidence Processing & Authoritative Timestamps ---");
 
     // Create sample raw camera frame (synthetic 100x100 JPEG buffer)
-    const rawImageBuffer = Buffer.from(
-      "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
-      "base64"
-    );
+    const rawImageBuffer = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#7290aa" } })
+      .jpeg().toBuffer();
     const rawImageBase64 = rawImageBuffer.toString("base64");
 
     // Client device provides a manipulated or differing timestamp (e.g. 2 hours in the past)

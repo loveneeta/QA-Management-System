@@ -15,7 +15,7 @@ const createProductSchema = z.object({
   lengthMm: z.number().int().positive().optional(),
   widthMm: z.number().int().positive().optional(),
   heightMm: z.number().int().positive().optional(),
-  toleranceMm: z.number().positive().default(2.0),
+  toleranceMm: z.number().positive().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
           data.lengthMm || null,
           data.widthMm || null,
           data.heightMm || null,
-          data.toleranceMm,
+          data.toleranceMm ?? null,
         ]
       );
       return res.rows[0];

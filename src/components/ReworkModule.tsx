@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { CameraEvidenceModal } from "./CameraEvidenceModal";
 import { EvidenceViewerModal, type EvidenceItem as ViewerEvidenceItem } from "./EvidenceViewerModal";
+import { SearchSelect } from "./SearchSelect";
 
 interface ReworkOrder {
   id: string;
@@ -102,6 +103,9 @@ interface ReworkModuleProps {
 }
 
 export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "Manufacturing Corp" }: ReworkModuleProps) {
+  const [assignees,setAssignees]=useState<{id:string;full_name:string}[]>([]);
+  const [assignee,setAssignee]=useState("");
+  const [assigneeError,setAssigneeError]=useState("");
   const [activeTab, setActiveTab] = useState<string>("all");
   const [reworkOrders, setReworkOrders] = useState<ReworkOrder[]>([]);
   const [rejections, setRejections] = useState<RejectionRecord[]>([]);
@@ -121,6 +125,16 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
   const [dispositionNotes, setDispositionNotes] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [actionNotes, setActionNotes] = useState<string>("");
+  const canManage=userRole==="QA_MANAGER"||userRole==="COMPANY_ADMIN";
+  useEffect(()=>{
+    if(!selectedRework?.id||!canManage)return;
+    const controller=new AbortController();
+    fetch("/api/qc/rework/assignees",{signal:controller.signal}).then(async r=>{
+      const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not load owners.");
+      setAssignees(data.people||[]);setAssigneeError("");
+    }).catch(e=>{if(!controller.signal.aborted)setAssigneeError(String(e));});
+    return()=>controller.abort();
+  },[selectedRework?.id,canManage]);
 
   useEffect(() => {
     fetchReworkOrders();
@@ -186,6 +200,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: targetStatus,
+          assignedToUserId: targetStatus==="assigned"?assignee:undefined,
           actionNotes: actionNotes || `Status updated to ${targetStatus}`,
         }),
       });
@@ -675,14 +690,19 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
 
                 <div className="flex flex-wrap gap-2">
                   {/* Supervisor/Assigned User transitions */}
-                  {selectedRework.rework_status === "open" && (
+                  {selectedRework.rework_status === "open" && canManage && (
+                    <div className="w-full space-y-2">
+                    <SearchSelect label="Rework owner" value={assignee} onChange={setAssignee}
+                      options={assignees.map(p=>({value:p.id,label:p.full_name}))}/>
+                    {assigneeError&&<p role="alert" className="text-red-700">{assigneeError}</p>}
                     <button
-                      disabled={isSubmitting}
+                      disabled={isSubmitting||!assignee}
                       onClick={() => handleStatusTransition("assigned")}
                       className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
                     >
                       Assign Craftsman
                     </button>
+                    </div>
                   )}
 
                   {(selectedRework.rework_status === "open" || selectedRework.rework_status === "assigned") && (
@@ -704,6 +724,10 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                       Mark Rework Completed
                     </button>
                   )}
+                  {selectedRework.rework_status === "reinspection_failed" && <button disabled={isSubmitting}
+                    onClick={()=>handleStatusTransition("in_progress")} className="border bg-white px-3 py-2">
+                    Resume rework
+                  </button>}
 
                   {selectedRework.rework_status === "completed" && (
                     <button
