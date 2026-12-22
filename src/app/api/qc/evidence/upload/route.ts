@@ -252,11 +252,6 @@ export async function POST(req: NextRequest) {
           ]
         );
         evidence = insertRes.rows[0];
-        if (photoCategory) {
-          await client.query("UPDATE qc_evidence SET photo_category=$3 WHERE tenant_id=$1 AND id=$2",
-            [tenantId, evidence.id, photoCategory]);
-          evidence.photo_category = photoCategory;
-        }
       } catch (dbErr) {
         const subfolder = `evidence/${inspectionId}`;
         for (const p of [
