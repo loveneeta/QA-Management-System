@@ -585,6 +585,9 @@ async function runM13FactoryAcceptanceTests() {
     const upstreamClearanceReq = makeJsonRequest("http://localhost:3000/api/dispatch/clearances", "POST", qaManagerSessionId, {
       inspectionId: inlInspId, // INLINE QC
       clearedQuantity: 5,
+      packagingVerified: true,
+      labelingVerified: true,
+      customerRequirementsVerified: true,
     });
     const upstreamClearanceRes = await createClearanceHandler(upstreamClearanceReq);
     assert.notStrictEqual(upstreamClearanceRes.status, 200, "Upstream clearance must NOT return 200");
@@ -599,6 +602,9 @@ async function runM13FactoryAcceptanceTests() {
     const overClearanceReq = makeJsonRequest("http://localhost:3000/api/dispatch/clearances", "POST", qaManagerSessionId, {
       inspectionId: finalInspId,
       clearedQuantity: 99, // Accepted is only 92
+      packagingVerified: true,
+      labelingVerified: true,
+      customerRequirementsVerified: true,
     });
     const overClearanceRes = await createClearanceHandler(overClearanceReq);
     assert.notStrictEqual(overClearanceRes.status, 200);
