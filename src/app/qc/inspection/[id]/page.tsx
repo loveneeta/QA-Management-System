@@ -19,39 +19,43 @@ function FinalCheckCard({item,onChange}:{item:Item;onChange:(patch:Partial<Item>
   const measurement=item.item_type==="measurement"||item.nominal_value!=null;
   const outside=item.measured_value!=null&&item.measured_value!==""&&item.nominal_value!=null&&item.tolerance_mm!=null&&
     Math.abs(Number(item.measured_value)-Number(item.nominal_value))>Number(item.tolerance_mm);
-  return <section className="space-y-3 border border-slate-300 bg-white p-4">
-    <div>
-      <h3 className="text-base font-semibold text-qa-navy">{item.item_name}</h3>
-      {measurement&&item.nominal_value!=null&&<p className="mt-1 text-sm text-slate-600">
-        Target: {item.nominal_value} {item.unit||"mm"}
-        {item.tolerance_mm!=null&&<> · Tolerance: ±{item.tolerance_mm} mm</>}
-      </p>}
+  return <section className="space-y-2 border border-qa-border bg-white p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0 flex-1 basis-40">
+        <h3 className="text-sm font-semibold text-qa-navy">{item.item_name}</h3>
+        <p className="text-xs text-slate-500">{item.item_type||"Checklist"}</p>
+      </div>
+      <div role="group" aria-label={"Result for "+item.item_name} className="flex gap-1">
+        {([["pass","Pass","bg-emerald-600 text-white"],["fail","Fail","bg-red-600 text-white"],
+          ["na","N/A","bg-slate-600 text-white"]] as const).map(([result,label,active])=>
+          <button key={result} type="button" aria-pressed={item.result===result}
+            disabled={result!=="fail"&&outside} onClick={()=>onChange({result})}
+            className={"min-h-[36px] min-w-[48px] border px-2 py-1 text-xs font-semibold disabled:opacity-50 "+
+              (item.result===result?active:"border-qa-border bg-slate-50 text-slate-700")}>{label}</button>)}
+      </div>
     </div>
-    <div role="group" aria-label={"Result for "+item.item_name} className="grid grid-cols-3 gap-2">
-      {([["pass","Pass","border-green-700 bg-green-50 text-green-800"],
-        ["fail","Fail","border-red-700 bg-red-50 text-red-800"],
-        ["na","N/A","border-slate-600 bg-slate-100 text-slate-800"]] as const).map(([result,label,active])=>
-        <button key={result} type="button" aria-pressed={item.result===result}
-          disabled={result!=="fail"&&outside} onClick={()=>onChange({result})}
-          className={"min-h-[44px] border px-2 py-2 text-sm font-semibold disabled:opacity-50 "+
-            (item.result===result?active:"border-slate-300 bg-white text-slate-700")}>{label}</button>)}
-    </div>
-    {measurement&&<label className="block space-y-1 text-sm font-medium">Measured value {item.unit?"("+item.unit+")":""}
-      <input type="number" step="any" className={field} value={item.measured_value??""}
-        onChange={e=>{
-          const value=e.target.value;
-          const out=value!==""&&item.nominal_value!=null&&item.tolerance_mm!=null&&
-            Math.abs(Number(value)-Number(item.nominal_value))>Number(item.tolerance_mm);
-          onChange({measured_value:value,...(out?{result:"fail" as const}:{})});
-        }}/>
-    </label>}
-    {outside&&<p className="text-sm font-medium text-red-700">Measurement is outside the recorded tolerance.</p>}
-    {item.result==="fail" ? <label className="block space-y-1 text-sm font-medium">Defect / failure notes
-      <textarea className={field} rows={2} value={item.remarks||""} placeholder="Describe the issue and location"
-        onChange={e=>onChange({remarks:e.target.value})}/>
-    </label> : <details className="text-sm" open={item.remarks?true:undefined}>
-      <summary className="cursor-pointer font-medium text-blue-700">Add remarks</summary>
-      <textarea aria-label={"Remarks for "+item.item_name} className={field+" mt-2"} rows={2}
+    {measurement&&<div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-qa-border pt-2 text-xs">
+      {item.nominal_value!=null&&<span className="font-medium">Target: {item.nominal_value} {item.unit||"mm"}
+        {item.tolerance_mm!=null&&<> ±{item.tolerance_mm} mm</>}</span>}
+      <label className="flex items-center gap-2">Measured
+        <input type="number" step="any" value={item.measured_value??""}
+          className="min-h-[36px] w-24 border border-qa-border bg-white px-2 text-sm"
+          onChange={e=>{
+            const value=e.target.value;
+            const out=value!==""&&item.nominal_value!=null&&item.tolerance_mm!=null&&
+              Math.abs(Number(value)-Number(item.nominal_value))>Number(item.tolerance_mm);
+            onChange({measured_value:value,...(out?{result:"fail" as const}:{})});
+          }}/>
+        {item.unit||"mm"}
+      </label>
+      {outside&&<span className="font-semibold text-red-700">Out of tolerance</span>}
+    </div>}
+    {item.result==="fail" ? <label className="block text-xs font-medium">Failure notes
+      <input className="mt-1 min-h-[36px] w-full border border-qa-border px-2 text-sm" value={item.remarks||""}
+        placeholder="Describe the issue" onChange={e=>onChange({remarks:e.target.value})}/>
+    </label> : <details className="text-xs" open={item.remarks?true:undefined}>
+      <summary className="cursor-pointer font-medium text-blue-700">Remarks</summary>
+      <input aria-label={"Remarks for "+item.item_name} className="mt-1 min-h-[36px] w-full border border-qa-border px-2 text-sm"
         value={item.remarks||""} onChange={e=>onChange({remarks:e.target.value})}/>
     </details>}
   </section>;
@@ -128,7 +132,7 @@ export default function InspectionPage() {
     }catch(e){setError(String(e));}finally{setBusy(false);}
   }
   function changeItem(id:string,patch:Partial<Item>){setItems(current=>current.map(i=>i.id===id?{...i,...patch}:i));}
-  return <main className="space-y-5">
+  return <main className={isFinal?"space-y-3":"space-y-5"}>
     <Link href="/workspace/final_qc" className="text-sm text-teal-700 underline">← Final QC</Link>
     <div id="inspection-feedback">
       {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}
@@ -136,30 +140,32 @@ export default function InspectionPage() {
     </div>
     {!inspection&&!error&&<p>Loading inspection…</p>}
     {inspection&&<>
-      <header className="border bg-white p-5"><p className="text-sm font-semibold text-blue-700">{isFinal?"Final QC inspection":"Quality inspection"}</p>
-        <h1 className="text-2xl font-bold">{inspection.inspection_number}</h1>
-        <p className="mt-1 text-sm text-slate-600">{inspection.order_number} · {inspection.product_name} ({inspection.sku})</p>
-        <p className="mt-2 text-sm font-semibold">{inspection.status.replaceAll("_"," ")}</p></header>
+      <header className={isFinal?"flex flex-wrap items-center justify-between gap-2 border bg-white p-3":"border bg-white p-5"}>
+        <div><p className="text-xs font-semibold text-blue-700">{isFinal?"Final QC inspection":"Quality inspection"}</p>
+          <h1 className={isFinal?"text-lg font-bold":"text-2xl font-bold"}>{inspection.inspection_number}</h1>
+          <p className="text-sm text-slate-600">{inspection.order_number} · {inspection.product_name} ({inspection.sku})</p></div>
+        <p className="border bg-slate-50 px-2 py-1 text-xs font-semibold capitalize">{inspection.status.replaceAll("_"," ")}</p>
+      </header>
+      <div className="flex flex-wrap items-center gap-2">
       {editable&&<div className="flex flex-wrap gap-2">
-        <button className="rounded-lg bg-qa-navy px-4 py-2 text-white" onClick={()=>setCamera("inspection_photo")}>Capture inspection photo</button>
-        <button className="rounded-lg border bg-white px-4 py-2" onClick={()=>setCamera("defect_photo")}>Capture defect photo</button>
+        <button className="min-h-[36px] bg-qa-navy px-3 py-1 text-sm text-white" onClick={()=>setCamera("inspection_photo")}>Inspection photo</button>
+        <button className="min-h-[36px] border bg-white px-3 py-1 text-sm" onClick={()=>setCamera("defect_photo")}>Defect photo</button>
       </div>}
-      <Link href={`/qc/tests?inspectionId=${id}`} className="inline-block rounded-lg border bg-white px-4 py-2 text-sm">Open test results</Link>
-      <form onSubmit={e=>void save(e,true)} className="space-y-4">
-          <h2 className="text-lg font-semibold">{isFinal?"Final QC checklist":"Checklist"}</h2>
-          {isFinal&&pieces.length>0&&<div className="space-y-2 border bg-white p-3">
-            <p className="text-sm text-slate-600">Choose a piece, mark each check and record any defects. Changes stay here as you move between pieces.</p>
-            <label className="block text-sm font-semibold">Piece
-              <select className={field} value={pieceIndex} onChange={e=>setPieceIndex(Number(e.target.value))}>
-                {pieces.map((p,i)=><option key={p} value={i}>Piece {p} ({i+1} of {pieces.length})</option>)}
-              </select>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={pieceIndex===0} onClick={()=>setPieceIndex(i=>i-1)}
-                className="min-h-[44px] border bg-white px-3 py-2 disabled:opacity-40">Previous piece</button>
-              <button type="button" disabled={pieceIndex>=pieces.length-1} onClick={()=>setPieceIndex(i=>i+1)}
-                className="min-h-[44px] border bg-white px-3 py-2 disabled:opacity-40">Next piece</button>
-            </div>
+      <Link href={`/qc/tests?inspectionId=${id}`} className="inline-flex min-h-[36px] items-center border bg-white px-3 py-1 text-sm">Test results</Link>
+      </div>
+      <form onSubmit={e=>void save(e,true)} className="space-y-3">
+          <h2 className="text-base font-semibold">{isFinal?"Final QC checklist":"Checklist"}</h2>
+          {isFinal&&pieces.length>0&&<div className="flex flex-wrap items-center gap-2 border border-qa-border bg-white p-2">
+            <span className="text-xs font-semibold">Piece</span>
+            {pieces.length<=20 ? pieces.map((p,i)=><button type="button" key={p} aria-pressed={pieceIndex===i}
+              onClick={()=>setPieceIndex(i)}
+              className={"min-h-[36px] min-w-[36px] border px-2 text-xs font-semibold "+
+                (pieceIndex===i?"border-blue-700 bg-blue-700 text-white":"border-qa-border bg-white text-qa-navy")}>{p}</button>) :
+              <select aria-label="Select piece" className="min-h-[36px] border border-qa-border bg-white px-2 text-sm"
+                value={pieceIndex} onChange={e=>setPieceIndex(Number(e.target.value))}>
+                {pieces.map((p,i)=><option key={p} value={i}>Piece {p}</option>)}
+              </select>}
+            <span className="ml-auto text-xs text-slate-600">{items.filter(i=>i.piece_number===pieces[pieceIndex]).length} checks</span>
           </div>}
         <fieldset disabled={!editable||busy} className="space-y-3">
           {isFinal ? items.filter(i=>i.piece_number===pieces[pieceIndex]).map(item=>
@@ -176,15 +182,9 @@ export default function InspectionPage() {
             </div>)}</div>
           </details>)}
         </fieldset>
-        {isFinal&&pieces.length>1&&<div className="grid grid-cols-2 gap-2">
-          <button type="button" disabled={pieceIndex===0} onClick={()=>setPieceIndex(i=>i-1)}
-            className="min-h-[44px] border bg-white px-3 py-2 disabled:opacity-40">Previous piece</button>
-          <button type="button" disabled={pieceIndex>=pieces.length-1} onClick={()=>setPieceIndex(i=>i+1)}
-            className="min-h-[44px] border bg-white px-3 py-2 disabled:opacity-40">Next piece</button>
-        </div>}
         <fieldset disabled={!editable||busy} className="space-y-3">
-          <section className="rounded-xl border bg-white p-4"><h2 className="mb-3 font-semibold">Quantity outcome</h2>
-            <div className="grid gap-3 sm:grid-cols-3">{(["accepted","rework","rejected"] as const).map(k=><label key={k} className="text-sm capitalize">{k}
+          <section className="border bg-white p-3"><h2 className="mb-2 text-base font-semibold">Quantity outcome</h2>
+            <div className="grid grid-cols-3 gap-2">{(["accepted","rework","rejected"] as const).map(k=><label key={k} className="text-sm capitalize">{k}
               <input type="number" min={0} required className={field} value={quantities[k]} onChange={e=>setQuantities(v=>({...v,[k]:Number(e.target.value)}))}/></label>)}</div>
             <p className={`mt-2 text-sm ${total===inspection.inspected_quantity?"text-green-700":"text-amber-800"}`}>
               Recorded {total} of {inspection.inspected_quantity} units. Accepted + rework + rejected must equal the inspected quantity.
