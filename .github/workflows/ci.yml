@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "qa-workflow-mobile-fixes"]
   pull_request:
     branches: [main]
 

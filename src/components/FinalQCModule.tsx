@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SearchSelect } from "./SearchSelect";
@@ -233,7 +233,7 @@ export function FinalQCModule({
     user?.roleId === "QA_INSPECTOR";
 
   // Load Data
-  const loadClearances = async () => {
+  const loadClearances = useCallback(async () => {
     try {
       const url = clearanceFilter !== "ALL" ? `/api/dispatch/clearances?status=${clearanceFilter}` : `/api/dispatch/clearances`;
       const res = await fetch(url);
@@ -244,9 +244,9 @@ export function FinalQCModule({
     } catch (err) {
       console.error("Failed to load clearances:", err);
     }
-  };
+  },[clearanceFilter]);
 
-  const loadShipments = async () => {
+  const loadShipments = useCallback(async () => {
     try {
       const res = await fetch("/api/dispatch/shipments");
       const data = await res.json();
@@ -256,9 +256,9 @@ export function FinalQCModule({
     } catch (err) {
       console.error("Failed to load shipments:", err);
     }
-  };
+  },[]);
 
-  const loadFinalInspections = async () => {
+  const loadFinalInspections = useCallback(async () => {
     try {
       const res = await fetch("/api/qc/inspections?stage=final");
       const data = await res.json();
@@ -270,17 +270,17 @@ export function FinalQCModule({
     } catch (err) {
       setInspectionLoadError(err instanceof Error ? err.message : "Could not load Final QC inspections.");
     }
-  };
+  },[]);
 
-  const reloadAll = async () => {
+  const reloadAll = useCallback(async () => {
     setLoading(true);
     await Promise.all([loadClearances(), loadShipments(), loadFinalInspections()]);
     setLoading(false);
-  };
+  },[loadClearances,loadShipments,loadFinalInspections]);
 
   useEffect(() => {
     reloadAll();
-  }, [clearanceFilter]);
+  }, [reloadAll]);
 
   // Create Final QC Inspection
   const handleCreateInspection = async (e: React.FormEvent) => {
