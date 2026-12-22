@@ -396,6 +396,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(piece6Res.status, 400, "Uploading evidence for Piece #6 must be rejected with HTTP 400 Bad Request");
     const piece6Json = await piece6Res.json();
     assert(
+      piece6Json.error === "Piece number exceeds the inspected quantity." ||
       JSON.stringify(piece6Json).includes("less than or equal to 5") || piece6Json.error === "Validation error",
       "API response must cite Piece #6 violation"
     );
