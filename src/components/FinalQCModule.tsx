@@ -343,8 +343,8 @@ export function FinalQCModule({
       }
 
       notify(
-        data.clearance
-          ? `Final QC approved! Dispatch Clearance ${data.clearance.clearanceNumber} created.`
+        data.dispatchClearanceId
+          ? "Final QC approved. Dispatch clearance is ready in the Clearances tab."
           : `Inspection ${approvalAction}ed successfully.`,
         "success"
       );

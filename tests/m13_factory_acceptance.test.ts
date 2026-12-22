@@ -576,6 +576,7 @@ async function runM13FactoryAcceptanceTests() {
       params: Promise.resolve({ id: finalInspId }),
     });
     assert.strictEqual(mgrApproveRes.status, 200, "QA Manager approval must return 200 OK");
+    const approvalJson = await mgrApproveRes.json();
     console.log("  [PASS] Step 8b: Final QC inspection approved by QA Manager via API.");
 
     // Step 9: Dispatch Clearance Gate — Upstream inspections strictly blocked
@@ -618,24 +619,15 @@ async function runM13FactoryAcceptanceTests() {
 
     // Step 10: Issue Valid Dispatch Clearance for Final QC (92 units) via API
     console.log("  Step 10: Valid Dispatch Clearance Issuance via API");
-    const clearanceReq = makeJsonRequest("http://localhost:3000/api/dispatch/clearances", "POST", qaManagerSessionId, {
-      inspectionId: finalInspId,
-      clearedQuantity: 92,
-      packagingVerified: true,
-      labelingVerified: true,
-      customerRequirementsVerified: true,
-      notes: "Initial 92 passed units cleared for factory dispatch",
-    });
-    const clearanceRes = await createClearanceHandler(clearanceReq);
-    assert.strictEqual(clearanceRes.status, 201, "Valid dispatch clearance must return 201 Created");
-    const clearanceJson = await clearanceRes.json();
-    const clearanceId = clearanceJson.clearance.id;
-    assert.strictEqual(clearanceJson.clearance.cleared_quantity, 92);
-    assert.strictEqual(clearanceJson.clearance.dispatched_quantity, 0);
-
-    // Reinspect the 5 rework units: 3 pass, 2 fail -> Top up clearance to 95
-    await client.query("UPDATE qc_dispatch_clearances SET cleared_quantity = 95 WHERE id = $1", [clearanceId]);
-    console.log("  [PASS] Step 10: Dispatch clearance established at 95 units (92 initial + 3 reworked).");
+    const clearanceId = approvalJson.dispatchClearanceId;
+    assert.ok(clearanceId, "Final QC approval must generate a dispatch clearance");
+    const clearanceRes = await client.query(
+      "SELECT cleared_quantity, dispatched_quantity FROM qc_dispatch_clearances WHERE id=$1 AND inspection_id=$2",
+      [clearanceId, finalInspId]
+    );
+    assert.strictEqual(clearanceRes.rows[0].cleared_quantity, 92);
+    assert.strictEqual(clearanceRes.rows[0].dispatched_quantity, 0);
+    console.log("  [PASS] Step 10: Final QC approval created clearance for 92 accepted units.");
 
     // Step 11: Shipment Fulfillment & Anti-Over-Dispatch Guard via API
     console.log("  Step 11: Shipment Fulfillment & Anti-Over-Dispatch Guard via API");
@@ -664,10 +656,10 @@ async function runM13FactoryAcceptanceTests() {
     const ship1Json = await ship1Res.json();
     assert.strictEqual(ship1Json.shipment.quantity_shipped, 50);
 
-    // Negative Test: Attempt to ship 50 more units (50 + 50 = 100 > 95) MUST fail
+    // Negative Test: Attempt to ship 50 more units (50 + 50 = 100 > 92) MUST fail
     const overShipReq = makeJsonRequest("http://localhost:3000/api/dispatch/shipments", "POST", supervisorSessionId, {
       clearanceId,
-      quantityShipped: 50, // Only 45 remaining!
+      quantityShipped: 50, // Only 42 remaining!
       carrierName: "FedEx Freight",
       waybillOrTracking: `TRK-FAT-OVER-${runId}`,
     });
@@ -676,15 +668,15 @@ async function runM13FactoryAcceptanceTests() {
     const overShipJson = await overShipRes.json();
     assert(
       overShipJson.error.includes("Quantity Invariant Violation") ||
-      overShipJson.error.includes("Only 45 units remaining"),
+      overShipJson.error.includes("Only 42 units remaining"),
       "Over-dispatch attempt must be rejected"
     );
-    console.log("  [PASS] Step 11b: Over-dispatch attempt (50 > 45 remaining) rejected via API.");
+    console.log("  [PASS] Step 11b: Over-dispatch attempt (50 > 42 remaining) rejected via API.");
 
-    // Final Shipment 2: Exactly 45 remaining units (50 + 45 = 95)
+    // Final Shipment 2: Exactly 42 remaining units (50 + 42 = 92)
     const ship2Req = makeJsonRequest("http://localhost:3000/api/dispatch/shipments", "POST", supervisorSessionId, {
       clearanceId,
-      quantityShipped: 45,
+      quantityShipped: 42,
       carrierName: "FedEx Freight",
       waybillOrTracking: `TRK-FAT-02-${runId}`,
     });
@@ -696,10 +688,10 @@ async function runM13FactoryAcceptanceTests() {
       `SELECT cleared_quantity, dispatched_quantity, status FROM qc_dispatch_clearances WHERE id = $1`,
       [clearanceId]
     );
-    assert.strictEqual(clVerifyRes.rows[0].cleared_quantity, 95);
-    assert.strictEqual(clVerifyRes.rows[0].dispatched_quantity, 95);
+    assert.strictEqual(clVerifyRes.rows[0].cleared_quantity, 92);
+    assert.strictEqual(clVerifyRes.rows[0].dispatched_quantity, 92);
     assert.strictEqual(clVerifyRes.rows[0].status, "dispatched");
-    console.log("  [PASS] Step 11c: Final shipment logged. Exactly 95/95 units dispatched.\n");
+    console.log("  [PASS] Step 11c: Final shipment logged. Exactly 92/92 units dispatched.\n");
 
     // -----------------------------------------------------------------
     // PHASE 2: SECURITY AT API LEVEL (AUTHENTIC HTTP RESPONSES)
