@@ -18,7 +18,9 @@ Assigned inspectors record checks. Auditors can review visible records.
    drawing/specification reference and publish the inspection topics. The suggested
    topics are editable prompts, not engineering acceptance limits. Use approved
    product specifications, samples and supplier instructions for actual limits.
-4. Assign a QA member. Work through the displayed sequence. Outsourced work
+4. Assign a QA member, or have an inspector select an unassigned route and choose
+   **Claim this route**. Order managers can register hardware lots; QA records
+   the checks. Work through the displayed sequence. Outsourced work
    includes supplier QC, incoming QC, assembly checks and supplier handover.
    In house routes include the applicable material and machining checks, assembly
    fit, independent assembly verification, sanding, polishing, midline, final and

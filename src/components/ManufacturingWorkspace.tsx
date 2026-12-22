@@ -10,6 +10,7 @@ type Plan = { id:string; order_item_id:string; product_id:string; product_name:s
   order_number:string; sourcing:string; entry_stage:string; supplier_name:string|null; steps:string[];
   assigned_to:string|null; assigned_name:string|null };
 type RecordRow = { id:string; plan_id:string; step_index:number; outcome:string; notes:string;
+  recorded_by?:string;
   root_cause:string|null; correction:string|null; verification:string|null; recorded_at:string;
   nonconformance?:{disposition:string;quantity:number;location:string}|null;
   checklist?:{reference:string;items:{topic:string;result:string}[]} };
@@ -19,7 +20,7 @@ type CheckRow = Omit<RecordRow,"plan_id"|"step_index"> & {hardware_id:string; ch
 type Data = { plans:Plan[]; events:RecordRow[]; hardware:Lot[]; checks:CheckRow[];
   finals:{id:string;order_item_id:string;inspection_number:string}[]; users:{id:string;full_name:string}[];
   templates:{id:string;product_id:string;stage:string;version:number;reference:string;topics:string[]}[];
-  next:Record<string,number>; hasMore:boolean; permissions:{manage:boolean;approve:boolean;record:boolean;recordAll:boolean;manageTemplates:boolean;manageSuppliers:boolean;userId:string} };
+  next:Record<string,number>; hasMore:boolean; permissions:{manage:boolean;approve:boolean;record:boolean;recordAll:boolean;claim:boolean;manageTemplates:boolean;manageSuppliers:boolean;userId:string} };
 type Order = {id:string;order_number:string;items:{id:string;sku:string;productName:string;routing:unknown}[]};
 const field="block w-full border border-qa-border bg-white px-3 py-2 text-sm";
 const button="border border-qa-border bg-white px-4 py-2 text-sm font-semibold text-qa-navy disabled:opacity-50";
@@ -165,6 +166,8 @@ export function ManufacturingWorkspace() {
   const template=data.templates.find(t=>t.product_id===plan?.product_id&&t.stage===step);
   const topics=step==="hardware"?[]:(template?.topics||stageTopics[step]||[]);
   const canRecord=!!plan && data.permissions.record && (data.permissions.recordAll||plan.assigned_to===data.permissions.userId);
+  const needsManager=["assembly_verify","packing"].includes(step||"")&&!data.permissions.approve;
+  const ownAssembly=step==="assembly_verify"&&events.filter(e=>plan?.steps[e.step_index]==="assembly_fit"&&e.outcome==="pass").at(-1)?.recorded_by===data.permissions.userId;
   const activeLot=lots.find(l=>l.id===lotId);
   const failed=events.filter(e=>e.step_index===next).at(-1)?.outcome==="fail";
   const lotFailed=data.checks.filter(c=>c.hardware_id===lotId).at(-1)?.outcome==="fail";
@@ -226,6 +229,28 @@ export function ManufacturingWorkspace() {
     </details>}
     {error&&<p role="alert" className="border border-red-300 bg-red-50 p-3 text-red-800">{error}</p>}
     {notice&&<p role="status" className="border border-green-300 bg-green-50 p-3 text-green-800">{notice}</p>}
+    <section className="space-y-2 border border-blue-200 bg-blue-50 p-4">
+      <h2 className="font-bold">Start a manufacturing check</h2>
+      <p className="text-sm">Select an order line below, then record the next checkpoint in QC workflow. Hardware lots are entered in Hardware register.</p>
+      {data.permissions.manage&&<p className="text-sm">Create a production order with a route, or add a route to an existing order below.</p>}
+      {data.permissions.approve&&<p className="text-sm">Assign an inspector on the order line. QA managers verify assembly and packing.</p>}
+      {data.permissions.claim&&<p className="text-sm">Select an unassigned line and choose Claim this route to start recording.</p>}
+      {!data.permissions.record&&<p className="text-sm">Your role can manage or review orders. A QA inspector or QA manager records inspection results.</p>}
+    </section>
+    {data.permissions.manage&&<details className="border border-qa-border bg-white p-4" open={!data.plans.length||undefined}>
+      <summary className="cursor-pointer font-semibold">Add a route to an existing order line</summary>
+      <p className="mt-2 text-sm"><Link className="text-blue-700 underline" href="/orders">Create a new production order</Link> if the order does not exist yet.</p>
+      {orders.every(o=>o.items.every(i=>!!i.routing))&&<p className="mt-2 text-sm text-slate-600">No existing unrouted order lines are available.</p>}
+      <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();
+        if(await save({action:"plan",orderItemId:legacyItem,routing})) {
+          setLegacyItem("");setRouting(emptyRouting());setSearch("");setTab("queue");
+        }}}>
+        <SearchSelect label="Order line" required value={legacyItem} onChange={setLegacyItem}
+          options={orders.flatMap(o=>o.items.filter(i=>!i.routing).map(i=>({value:i.id,label:o.order_number+" · "+i.sku+" · "+i.productName})))}/>
+        <RoutingFields value={routing} onChange={setRouting}/>
+        <button className={primary} disabled={busy||!legacyItem}>Create route</button>
+      </form>
+    </details>}
     <nav className="flex flex-wrap gap-2" aria-label="Manufacturing views">
       {([["queue","QC workflow"],["hardware","Hardware register"],["history","Product history"],["suppliers","Suppliers"],
         ...(data.permissions.manageTemplates?[["setup","Check setup"] as const]:[])] as const).map(([key,title])=>
@@ -278,6 +303,8 @@ export function ManufacturingWorkspace() {
         <p className="text-sm text-slate-600">{plan.order_number} · {names[plan.sourcing]} · {names[plan.entry_stage]}
           {plan.supplier_name?" · "+plan.supplier_name:""}</p>
         <p className="text-sm">Assigned QA: {plan.assigned_name||"Unassigned"} · {next}/{plan.steps.length} checks complete</p>
+        {data.permissions.claim&&!plan.assigned_to&&<button className={primary} disabled={busy}
+          onClick={()=>void save({action:"claim",planId:plan.id})}>Claim this route</button>}
         {data.permissions.approve&&<label className={label}>Assign inspector
           <select className={field} value={plan.assigned_to||""} disabled={busy}
             onChange={e=>{if(e.target.value)void save({action:"assign",planId:plan.id,userId:e.target.value});}}>
@@ -294,7 +321,7 @@ export function ManufacturingWorkspace() {
           </li>)}
         </ol>
         {step==="hardware"&&<button className={button} onClick={()=>setTab("hardware")}>Open hardware register</button>}
-        {step&&canRecord?<form key={plan.id+next+(template?.id||"")} onSubmit={submitStep} className="space-y-3 border border-qa-border bg-white p-4">
+        {step&&canRecord&&!needsManager&&!ownAssembly?<form key={plan.id+next+(template?.id||"")} onSubmit={submitStep} className="space-y-3 border border-qa-border bg-white p-4">
           <h3 className="text-lg font-bold">Record: {stageLabels[step]}</h3>
           {step==="final"&&<p className="text-sm">Complete and approve <Link className="text-blue-700 underline" href="/workspace/final_qc">Final QC</Link> first.</p>}
           <label className={label}>Outcome<select className={field} value={outcome} onChange={e=>setOutcome(e.target.value)}>
@@ -319,13 +346,19 @@ export function ManufacturingWorkspace() {
             <select className={field} name="inspectionId" required><option value="">Select inspection</option>
               {data.finals.filter(f=>f.order_item_id===plan.order_item_id).map(f=><option key={f.id} value={f.id}>{f.inspection_number}</option>)}
             </select></label>}
+          {step==="final"&&outcome==="pass"&&!data.finals.some(f=>f.order_item_id===plan.order_item_id)&&
+            <p role="status" className="text-sm text-amber-800">No approved Final QC exists for this line yet. Open Final QC, create and approve the inspection, then return here.</p>}
           <label className={label}>Check notes and evidence reference
             <textarea name="notes" className={field} required rows={3} placeholder="Record the specification, observations and any hold reason"/>
           </label>
           {failed&&outcome==="pass"&&resolutionFields(true)}
           {outcome==="fail"&&<ContainmentFields/>}
           <button disabled={busy} className={primary}>Save checkpoint</button>
-        </form>:step&&<p className="text-sm text-slate-600">A QA member assigned to this line can record the next check.</p>}
+        </form>:step&&<p className="text-sm text-slate-600">{ownAssembly
+          ?"A different QA manager must verify this assembly.":needsManager
+          ?"A QA manager must record this verification.":data.permissions.claim&&!plan.assigned_to
+          ?"Claim this route above to record the next check."
+          :"The assigned QA inspector or a QA manager can record the next check."}</p>}
       </section>}
       {tab==="hardware"&&<section className="space-y-4">
         <h2 className="text-xl font-bold">Hardware and consumables</h2>
@@ -348,7 +381,7 @@ export function ManufacturingWorkspace() {
           {lotFailed&&lotChecks.every(Boolean)&&resolutionFields(true)}
           <button className={primary} disabled={busy}>Save hardware check</button>
         </form>}
-        {canRecord&&next<=plan.steps.indexOf("hardware")&&<form onSubmit={addLot} className="space-y-3 border border-qa-border p-4">
+        {(canRecord||data.permissions.manage)&&next<=plan.steps.indexOf("hardware")&&<form onSubmit={addLot} className="space-y-3 border border-qa-border p-4">
           <h3 className="font-bold">Register incoming lot</h3>
           <label className={label}>Type<select className={field} name="kind">{hardwareKinds.map(k=><option key={k} value={k}>{names[k]}</option>)}</select></label>
           <SearchSelect label="Supplier" name="supplierId" required value={lotSupplier} onChange={setLotSupplier}
@@ -373,16 +406,9 @@ export function ManufacturingWorkspace() {
         </div>)}
         {history?.hasMore&&<button className={button} disabled={busy} onClick={()=>void more(true)}>Load older history</button>}
       </section>}
-    </>:<p className="border border-qa-border p-4 text-sm">No matching manufacturing plans. New orders create a plan for each line.</p>)}
-    {data.permissions.manage&&<details className="border border-qa-border p-4">
-      <summary className="cursor-pointer font-semibold">Add a route to an existing order line</summary>
-      <form className="mt-3 space-y-3" onSubmit={async e=>{e.preventDefault();
-        if(await save({action:"plan",orderItemId:legacyItem,routing})) {setLegacyItem("");setRouting(emptyRouting());}}}>
-        <SearchSelect label="Order line" required value={legacyItem} onChange={setLegacyItem}
-          options={orders.flatMap(o=>o.items.filter(i=>!i.routing).map(i=>({value:i.id,label:o.order_number+" · "+i.sku+" · "+i.productName})))}/>
-        <RoutingFields value={routing} onChange={setRouting}/>
-        <button className={primary} disabled={busy}>Create route</button>
-      </form>
-    </details>}
+    </>:<p className="border border-qa-border p-4 text-sm">No visible routes. {data.permissions.manage
+      ?"Add a route above or create a production order.":data.permissions.claim
+      ?"Ask an order manager to create a route, or clear your search to see available routes."
+      :"Clear your search or ask the order manager to create a route."}</p>)}
   </main>;
 }

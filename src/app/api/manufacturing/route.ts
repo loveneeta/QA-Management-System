@@ -23,6 +23,7 @@ const inputSchema = z.union([
     topics:z.array(z.string().trim().min(1).max(300)).min(1).max(50) }),
   z.object({ action: z.literal("plan"), orderItemId: id, routing: routingSchema }),
   z.object({ action: z.literal("assign"), planId: id, userId: id }),
+  z.object({ action: z.literal("claim"), planId: id }),
   z.object({ action: z.literal("hardware"), planId: id, kind: z.enum(hardwareKinds),
     itemName: text, supplierId:id, batch: text, quantity: z.number().int().positive(),
     specification: text, expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
@@ -60,9 +61,9 @@ export async function GET(req: NextRequest) {
        JOIN production_orders po ON po.id=oi.order_id AND po.tenant_id=mp.tenant_id
        JOIN products p ON p.id=mp.product_id AND p.tenant_id=mp.tenant_id
        LEFT JOIN users u ON u.id=mp.assigned_to
-       WHERE mp.tenant_id=$1 AND ($2::boolean OR mp.assigned_to=$3) AND ($4::uuid IS NULL OR mp.product_id=$4)
+       WHERE mp.tenant_id=$1 AND ($2::boolean OR mp.assigned_to=$3 OR ($6::boolean AND mp.assigned_to IS NULL)) AND ($4::uuid IS NULL OR mp.product_id=$4)
        AND ($5='' OR concat_ws(' ',po.order_number,p.sku,p.name,mp.supplier_name) ILIKE '%' || $5 || '%')
-       ORDER BY mp.created_at DESC,mp.id DESC LIMIT 201 OFFSET $6`, [s.user.tenantId,all,s.user.userId,product,q,offset])).rows;
+       ORDER BY mp.created_at DESC,mp.id DESC LIMIT 201 OFFSET $7`, [s.user.tenantId,all,s.user.userId,product,q,can("qc:create_assigned"),offset])).rows;
     const hasMore=plans.length>200;
     if (hasMore) plans.pop();
     const ids = plans.map(p=>p.id);
@@ -82,6 +83,7 @@ export async function GET(req: NextRequest) {
        AND m.role_id IN ('QA_INSPECTOR','QA_MANAGER') ORDER BY u.full_name`,[s.user.tenantId])).rows : [];
     return NextResponse.json({plans,events,hardware,checks,finals,users,templates,hasMore,
       permissions:{manage:can("orders:manage"),approve:can("qc:approve"),record:can("qc:create")||can("qc:create_assigned"),
+        claim:can("qc:create_assigned"),
         recordAll:can("qc:create"),manageTemplates:can("qc:manage_templates"),
         manageSuppliers:can("orders:manage")||can("qc:manage_templates"),userId:s.user.userId},
       next: Object.fromEntries(plans.map(p=>[p.id,nextStep(events.filter(e=>e.plan_id===p.id),p.steps)]))});
@@ -128,6 +130,12 @@ export async function POST(req: NextRequest) {
       }
       const plan=(await c.query("SELECT * FROM manufacturing_plans WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[tenant,v.planId])).rows[0];
       if (!plan) throw new RuleError("Plan not found.",404);
+      if (v.action==="claim") {
+        if (!can("qc:create_assigned")) throw new RuleError("Inspector permission required.",403);
+        if (plan.assigned_to) throw new RuleError("This route is already assigned. Refresh the list.",409);
+        await c.query("UPDATE manufacturing_plans SET assigned_to=$1 WHERE tenant_id=$2 AND id=$3",[user,tenant,plan.id]);
+        return {id:plan.id};
+      }
       if (v.action==="assign") {
         if (!can("qc:approve")) throw new RuleError("QA approval permission required.",403);
         const member=await c.query(`SELECT 1 FROM tenant_memberships m JOIN users u ON u.id=m.user_id
@@ -137,7 +145,8 @@ export async function POST(req: NextRequest) {
         await c.query("UPDATE manufacturing_plans SET assigned_to=$1 WHERE tenant_id=$2 AND id=$3",[v.userId,tenant,plan.id]);
         return {id:plan.id};
       }
-      if (!can("qc:create") && !(can("qc:create_assigned") && plan.assigned_to===user))
+      if (!can("qc:create") && !(can("qc:create_assigned") && plan.assigned_to===user) &&
+          !(v.action==="hardware" && can("orders:manage")))
         throw new RuleError("This plan is not assigned to you.",403);
       if ((v.action==="step"||v.action==="hardware_check") && v.outcome==="fail" && !v.nonconformance)
         throw new RuleError("Record the affected quantity and containment location for a failed check.");
