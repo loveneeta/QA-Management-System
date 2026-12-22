@@ -7,7 +7,7 @@ import { canOpenWorkspace } from "@/lib/auth/workspace-access";
 import {
   LayoutDashboard, ClipboardCheck, ClipboardList, ScanLine, RotateCcw,
   Truck, MessageSquareWarning, ShieldCheck, SlidersHorizontal, BarChart3,
-  Package, Boxes, Rocket, Users, Building2, Factory, Menu, X, LogOut, ChevronDown,
+  Package, Boxes, Rocket, Users, Building2, Factory, Menu, X, LogOut, ChevronDown, Search,
 } from "lucide-react";
 
 type Profile = { fullName: string; email: string; tenantName: string | null; tenantId: string | null; roleId: string };
@@ -51,6 +51,7 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
   const [switchError, setSwitchError] = useState("");
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [open, setOpen] = useState(false);
+  const [navSearch, setNavSearch] = useState("");
   useEffect(() => {
     if (profile !== undefined) return;
     fetch("/api/auth/me").then(r => r.ok ? r.json() : null)
@@ -59,11 +60,16 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
         setRemoteTenants(data?.availableTenants || []);
       }).catch(() => {}).finally(() => setProfileLoaded(true));
   }, [profile]);
-  useEffect(() => { setOpen(false); }, [pathname]);
+  useEffect(() => { setOpen(false); setNavSearch(""); }, [pathname]);
   const user = profile === undefined ? remoteProfile : profile;
   const availableTenants = profile === undefined ? remoteTenants : tenants;
   const current = groups.flatMap(g => g.items).find(item => item.href === pathname);
   const qualityLinks=groups[1].items.filter(item=>canOpenWorkspace(item.href,user?.roleId||""));
+  const navWords = navSearch.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const visibleGroups = groups.map(group => ({...group, items: group.items.filter(item =>
+    canOpenWorkspace(item.href, user?.roleId || "") &&
+    navWords.every(word => (group.title + " " + item.label).toLowerCase().includes(word))
+  )})).filter(group => group.items.length > 0);
   const inQuality=pathname.startsWith("/qc/")||pathname.startsWith("/quality")||pathname.startsWith("/complaints")||
     pathname.startsWith("/workspace/midline_qc")||pathname.startsWith("/workspace/final_qc")||pathname.startsWith("/workspace/rework");
   const mobileItems = [
@@ -113,8 +119,12 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
       <aside id="workspace-navigation" className={`workspace-sidebar ${open ? "is-open" : ""}`}>
         <div className="sidebar-company"><Building2 size={18}/><span><small>Current company</small><strong>{user?.tenantName || "Company workspace"}</strong></span></div>
         <nav aria-label="Main navigation">
-          {groups.map(group => ({...group, items: group.items.filter(item => canOpenWorkspace(item.href, user?.roleId || ""))}))
-            .filter(group => group.items.length > 0).map(group => <div className="nav-group" data-group={group.title} key={group.title}><p>{group.title}</p>
+          <label className="nav-search"><Search size={17} aria-hidden="true"/>
+            <input type="search" placeholder="Find a page" aria-label="Find a workspace page"
+              value={navSearch} onChange={e => setNavSearch(e.target.value)}/>
+          </label>
+          {navSearch && !visibleGroups.length && <p className="nav-empty">No pages found.</p>}
+          {visibleGroups.map(group => <div className="nav-group" data-group={group.title} key={group.title}><p>{group.title}</p>
             {group.items.map(item => {
               const Icon = item.icon;
               return <Link key={item.href} href={item.href} onClick={() => setOpen(false)}
@@ -129,7 +139,13 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
         {switchError && <p role="alert" className="mb-3 text-red-700">{switchError}</p>}
         <div className="workspace-location"><Link href="/">Workspace</Link><ChevronDown size={13} className="location-separator"/><span>{current?.label || "Overview"}</span></div>
         {inQuality&&qualityLinks.length>0&&<nav className="mobile-workflow-links" aria-label="Quality navigation">
-          {qualityLinks.map(({href,label})=><Link key={href} href={href} aria-current={pathname===href?"page":undefined}>{label}</Link>)}
+          <label>Quality workspace
+            <select value={qualityLinks.some(item => item.href === pathname) ? pathname : ""}
+              onChange={e => { if (e.target.value) router.push(e.target.value); }}>
+              {!qualityLinks.some(item => item.href === pathname) && <option value="">Choose a quality page</option>}
+              {qualityLinks.map(({href,label})=><option key={href} value={href}>{label}</option>)}
+            </select>
+          </label>
         </nav>}
         {profile === undefined && !profileLoaded ? <p role="status">Loading workspace…</p>
           : !user ? <p role="alert">Your session could not be loaded. <Link href="/login">Sign in</Link></p>
