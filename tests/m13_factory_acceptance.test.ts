@@ -243,6 +243,16 @@ async function runM13FactoryAcceptanceTests() {
 
     console.log("  [SETUP COMPLETE] Database populated, RLS active, 7 authentic user sessions established.\n");
 
+    const photoBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const uploadPhoto = async (inspectionId: string, evidenceType: "inspection_photo" | "defect_photo" = "inspection_photo") => {
+      const response = await uploadEvidenceHandler(makeJsonRequest(
+        "http://localhost:3000/api/qc/evidence/upload", "POST", inspectorSessionId,
+        { inspectionId, pieceNumber: 1, evidenceType, originalImageBase64: photoBase64 }
+      ));
+      assert.strictEqual(response.status, 201, `Upload ${evidenceType} before submitting ${inspectionId}`);
+    };
+
     // -----------------------------------------------------------------
     // PHASE 1: END-TO-END MANUFACTURING WORKFLOW VIA PRODUCTION APIs
     // -----------------------------------------------------------------
@@ -265,6 +275,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(rawJson.inspection.stage, "raw_material");
     assert(rawJson.inspection.inspection_number.startsWith("QC-RAW"), "Raw inspection number must start with QC-RAW");
     const rawInspId = rawJson.inspection.id;
+    await uploadPhoto(rawInspId);
 
     // Submit Raw Material Inspection: 100 accepted
     const rawPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${rawInspId}`, "PATCH", inspectorSessionId, {
@@ -294,6 +305,8 @@ async function runM13FactoryAcceptanceTests() {
     const cmpInspId = cmpJson.inspection.id;
     assert.strictEqual(cmpJson.inspection.stage, "component");
     assert(cmpJson.inspection.inspection_number.startsWith("QC-CMP"));
+    await uploadPhoto(cmpInspId);
+    await uploadPhoto(cmpInspId, "defect_photo");
 
     // Log CAD defect via PATCH /api/qc/inspections/[id]
     const cmpPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${cmpInspId}`, "PATCH", inspectorSessionId, {
@@ -343,6 +356,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(whgJson.inspection.stage, "white_goods");
     assert(whgJson.inspection.inspection_number.startsWith("QC-WHG"));
     const whgInspId = whgJson.inspection.id;
+    await uploadPhoto(whgInspId);
 
     const whgPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${whgInspId}`, "PATCH", inspectorSessionId, {
       acceptedQuantity: 100,
@@ -372,9 +386,6 @@ async function runM13FactoryAcceptanceTests() {
     const inlInspId = inlJson.inspection.id;
 
     // Real API Negative Test: Attempting Piece #6 evidence upload MUST return HTTP 400 Bad Request
-    const photoBase64 =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-
     const piece6Req = makeJsonRequest("http://localhost:3000/api/qc/evidence/upload", "POST", inspectorSessionId, {
       inspectionId: inlInspId,
       pieceNumber: 6, // VIOLATION: max is 5
@@ -432,6 +443,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(midJson.inspection.stage, "midline");
     assert(midJson.inspection.inspection_number.startsWith("QC-MID"));
     const midInspId = midJson.inspection.id;
+    await uploadPhoto(midInspId);
 
     const midPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${midInspId}`, "PATCH", inspectorSessionId, {
       acceptedQuantity: 10,
@@ -521,6 +533,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(finalEvRes.status, 201);
     const finalEvJson = await finalEvRes.json();
     const finalEvidenceId = finalEvJson.evidence.id;
+    await uploadPhoto(finalInspId, "defect_photo");
 
     // Submit Final QC with quantity invariant: 92 accepted + 5 rework + 3 rejected = 100
     const finalPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${finalInspId}`, "PATCH", inspectorSessionId, {
@@ -555,7 +568,8 @@ async function runM13FactoryAcceptanceTests() {
       `http://localhost:3000/api/qc/inspections/${finalInspId}/approve`,
       "POST",
       qaManagerSessionId,
-      { decision: "approved", notes: "Batch certified by QA Manager Marcus" }
+      { decision: "approved", notes: "Batch certified by QA Manager Marcus",
+        packagingVerified: true, labelingVerified: true, customerRequirementsVerified: true }
     );
     const mgrApproveRes = await approveInspectionHandler(mgrApproveReq, {
       params: Promise.resolve({ id: finalInspId }),
