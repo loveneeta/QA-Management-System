@@ -146,6 +146,8 @@ interface InspectionSummary {
 }
 
 interface InspectionItemDetail {
+  verified_at?: string|null;
+  reviewed?: boolean;
   id: string;
   piece_number: number;
   item_name: string;
@@ -466,7 +468,7 @@ export function MidlineQCModule({
   // Save Checklist Item Change
   const handleItemResultChange = (itemId: string, newResult: "pass" | "fail" | "na") => {
     setLocalItems((prev) =>
-      prev.map((it) => (it.id === itemId ? { ...it, result: newResult } : it))
+      prev.map((it) => (it.id === itemId ? { ...it, result: newResult, reviewed:true } : it))
     );
   };
 
@@ -481,7 +483,7 @@ export function MidlineQCModule({
             autoResult = "fail";
           }
         }
-        return { ...it, measured_value: measuredVal, result: autoResult };
+        return { ...it, measured_value: measuredVal, result: autoResult, reviewed:false };
       })
     );
   };
@@ -547,6 +549,7 @@ export function MidlineQCModule({
           items: localItems.map((it) => ({
             id: it.id,
             result: it.result,
+        reviewed: it.reviewed ?? !!it.verified_at,
             measuredValue: it.measured_value,
             remarks: it.remarks,
           })),
@@ -1565,6 +1568,7 @@ export function MidlineQCModule({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm tracking-tight">{activeInspection.inspection_number}</span>
+                    <a href={`/qc/inspection/${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Open checklist</a>
                     <a href={`/qc/tests?inspectionId=${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Record tests</a>
                     <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-800 text-slate-300">
                       Midline QC
@@ -1630,6 +1634,7 @@ export function MidlineQCModule({
                   ) : Array.from({ length: activeInspection.inspected_quantity }, (_, i) => i + 1).map((piece) => {
                     const pieceItems = localItems.filter((it) => it.piece_number === piece);
                     const pieceHasFail = pieceItems.some((it) => it.result === "fail");
+                    const reviewed = pieceItems.length>0 && pieceItems.every(it=>it.reviewed ?? !!it.verified_at);
                     const pieceDefects = localDefects.filter((d) => d.piece_number === piece);
                     const isSelected = activePiece === piece;
 
@@ -1649,7 +1654,7 @@ export function MidlineQCModule({
                         {pieceHasFail || pieceDefects.length > 0 ? (
                           <AlertTriangle className="w-3 h-3 text-red-600" />
                         ) : (
-                          <Check className="w-3 h-3 text-emerald-600" />
+                          <Check className={"w-3 h-3 "+(reviewed?"text-emerald-600":"text-slate-400")} />
                         )}
                       </button>
                     );
@@ -1684,6 +1689,11 @@ export function MidlineQCModule({
                       </button>
                     </div>
 
+                    <button type="button" className="border px-3 py-2 text-sm" onClick={()=>setLocalItems(items=>items.map(i=>
+                      i.piece_number===activePiece && (i.item_type!=="measurement" || i.measured_value!=null) ? {...i,reviewed:true} : i))}>
+                      Confirm displayed results for this piece
+                    </button>
+                    <p className="text-xs">Reviewed: {localItems.filter(i=>i.piece_number===activePiece&&(i.reviewed ?? !!i.verified_at)).length} / {localItems.filter(i=>i.piece_number===activePiece).length}</p>
                     {/* Checklist & Measurement Items */}
                     <div className="space-y-3">
                       {localItems
@@ -1694,12 +1704,16 @@ export function MidlineQCModule({
                             className={`p-3 rounded-lg border transition ${
                               item.result === "fail"
                                 ? "bg-red-50 border-red-300"
-                                : item.result === "pass"
+                                : (item.reviewed ?? !!item.verified_at) && item.result === "pass"
                                 ? "bg-slate-50 border-qa-border"
                                 : "bg-gray-50 border-gray-200"
                             }`}
                           >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            {item.result==="fail"&&<label className="block text-sm">Failure notes
+                      <input className="mt-1 w-full border bg-white px-2 py-2" value={item.remarks||""}
+                        onChange={e=>setLocalItems(items=>items.map(i=>i.id===item.id?{...i,remarks:e.target.value}:i))}/>
+                    </label>}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <div>
                                 <span className="font-bold text-qa-navy block">{item.item_name}</span>
                                 {item.item_type === "measurement" && (
@@ -1734,7 +1748,7 @@ export function MidlineQCModule({
                                     type="button"
                                     onClick={() => handleItemResultChange(item.id, "pass")}
                                     className={`px-2 py-1 rounded text-[11px] font-bold ${
-                                      item.result === "pass"
+                                      (item.reviewed ?? !!item.verified_at) && item.result === "pass"
                                         ? "bg-emerald-600 text-white"
                                         : "text-qa-muted hover:text-qa-navy"
                                     }`}
@@ -1982,7 +1996,8 @@ export function MidlineQCModule({
                 <button
                   type="button"
                   onClick={() => handleSaveProtocol(true)}
-                  disabled={savingProtocol}
+                  disabled={savingProtocol||localItems.some(i=>!(i.reviewed ?? !!i.verified_at) ||
+                    (i.item_type==="measurement" && i.measured_value==null))}
                   className="px-4 py-1.5 rounded-lg bg-qa-navy hover:bg-qa-blue text-white font-semibold text-xs shadow-sm transition"
                 >
                   {savingProtocol ? "Submitting..." : "Submit to QA Manager"}

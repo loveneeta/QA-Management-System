@@ -12,6 +12,12 @@ export async function loadQualityRequirements(
   );
   if (!product.rowCount) throw new Error('Product not found.');
   const p = product.rows[0];
+  const checklist = await client.query(
+    `SELECT id,version,reference,items,product_id FROM qc_checklist_versions
+     WHERE tenant_id=$1 AND stage=$2 AND category_id=$4 AND (product_id=$3 OR product_id IS NULL)
+     ORDER BY (product_id IS NOT NULL) DESC,version DESC LIMIT 1`,
+    [tenantId, stage, productId, p.category_id],
+  );
   const photos = await client.query(
     `SELECT * FROM (SELECT DISTINCT ON (photo_code) id,photo_code,label,guide_text,aspect_width,aspect_height,required,active,version
       FROM qc_photo_templates WHERE tenant_id=$1 AND category_id=$2 AND stage=$3
@@ -34,7 +40,8 @@ export async function loadQualityRequirements(
       p.id, test.id, test.product_config_id, test.product_instructions, test.product_config_approved_by,
     ])).digest('hex'),
   }));
-  return { format_version: 1, captured_at: new Date().toISOString(), product: p, photos: photos.rows, tests: pinnedTests };
+  return { format_version: 2, captured_at: new Date().toISOString(), product: p,
+    checklist: checklist.rows[0] || null, photos: photos.rows, tests: pinnedTests };
 }
 
 export type QualityRequirements = Awaited<ReturnType<typeof loadQualityRequirements>>;

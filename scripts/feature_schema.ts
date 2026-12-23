@@ -7,6 +7,22 @@ ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS confirmed_root_cause text;
 ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS closed_at timestamptz;
 ALTER TABLE qc_evidence ADD COLUMN IF NOT EXISTS photo_category text;
 ALTER TABLE qc_inspections ADD COLUMN IF NOT EXISTS quality_requirements jsonb;
+ALTER TABLE qc_inspection_items ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+CREATE TABLE IF NOT EXISTS qc_checklist_versions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES companies(id),
+  category_id uuid NOT NULL REFERENCES product_categories(id), product_id uuid REFERENCES products(id),
+  stage text NOT NULL, version integer NOT NULL, reference text NOT NULL, items jsonb NOT NULL,
+  created_by uuid NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS qc_checklist_version_scope_idx
+  ON qc_checklist_versions(tenant_id,category_id,coalesce(product_id,'00000000-0000-0000-0000-000000000000'::uuid),stage,version);
+CREATE TABLE IF NOT EXISTS quality_cost_entries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES companies(id),
+  inspection_id uuid NOT NULL REFERENCES qc_inspections(id), kind text NOT NULL CHECK(kind IN ('rework','scrap','other')),
+  amount numeric(14,2) NOT NULL CHECK(amount > 0), currency text NOT NULL CHECK(currency ~ '^[A-Z]{3}$'),
+  note text NOT NULL, recorded_by uuid NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS quality_cost_inspection_idx ON quality_cost_entries(tenant_id,inspection_id);
 ALTER TABLE quality_cases DROP CONSTRAINT IF EXISTS quality_cases_status_check;
 ALTER TABLE quality_cases ADD CONSTRAINT quality_cases_status_check CHECK (
   status IN ('open','new','under_review','verified','assigned','in_progress','awaiting_qc','resolved','closed','reopened')
@@ -133,7 +149,7 @@ CREATE INDEX IF NOT EXISTS workspace_vitals_tenant_idx ON workspace_vitals(tenan
 DO $$ DECLARE t text; BEGIN
   FOREACH t IN ARRAY ARRAY['quality_case_evidence','quality_notifications','qc_photo_templates',
     'qc_test_templates','qc_product_test_configs','qc_test_results','qc_defect_patterns',
-    'whatsapp_channels','whatsapp_messages','whatsapp_intake_sessions','quality_report_jobs','workspace_vitals'] LOOP
+    'whatsapp_channels','whatsapp_messages','whatsapp_intake_sessions','quality_report_jobs','workspace_vitals','qc_checklist_versions','quality_cost_entries'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
     EXECUTE format('DROP POLICY IF EXISTS feature_tenant ON %I',t);
@@ -144,6 +160,10 @@ DO $$ DECLARE t text; BEGIN
     GRANT SELECT,INSERT,UPDATE,DELETE ON whatsapp_intake_sessions TO qa_app_user;
     GRANT SELECT,INSERT,UPDATE ON quality_report_jobs TO qa_app_user;
     GRANT SELECT,INSERT ON workspace_vitals TO qa_app_user;
+    GRANT SELECT,INSERT ON qc_checklist_versions TO qa_app_user;
+    REVOKE UPDATE,DELETE ON qc_checklist_versions FROM qa_app_user;
+    GRANT SELECT,INSERT ON quality_cost_entries TO qa_app_user;
+    REVOKE UPDATE,DELETE ON quality_cost_entries FROM qa_app_user;
     GRANT SELECT,INSERT,UPDATE ON whatsapp_channels TO qa_app_user;
     GRANT SELECT,INSERT ON quality_case_evidence,qc_photo_templates,qc_test_templates,whatsapp_channels TO qa_app_user;
     REVOKE UPDATE,DELETE ON quality_case_evidence,qc_photo_templates,qc_test_templates FROM qa_app_user;

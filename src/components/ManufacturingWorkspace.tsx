@@ -103,7 +103,11 @@ export function ManufacturingWorkspace() {
     if(catalog.ok)setSuppliers((await catalog.json()).suppliers||[]);
   },[query]);
   useEffect(()=>{load().catch(e=>setError(e.message));},[load]);
-  useEffect(()=>{if(new URLSearchParams(window.location.search).get("view")==="suppliers")setTab("suppliers");},[]);
+  useEffect(()=>{const params=new URLSearchParams(window.location.search);
+    if(params.get("view")==="suppliers")setTab("suppliers");
+    if(params.get("planId"))setPlanId(params.get("planId")!);
+    if(params.get("search"))setSearch(params.get("search")!);
+  },[]);
   useEffect(()=>{const timer=setTimeout(()=>setQuery(search.trim()),250);return ()=>clearTimeout(timer);},[search]);
   useEffect(()=>{
     if(!data?.permissions.manageTemplates)return;

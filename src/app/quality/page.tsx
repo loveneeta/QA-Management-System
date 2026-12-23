@@ -239,6 +239,9 @@ export default function Quality() {
   },[]);
   const [page,setPage]=useState(1),[search,setSearch]=useState(""),[revision,setRevision]=useState(0);
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState("");
+  useEffect(()=>{const search=new URLSearchParams(window.location.search).get("search");
+    if(search)setSearch(search);
+  },[]);
   const [busy,setBusy]=useState(false),[selected,setSelected]=useState<Row|null>(null);
   const [defect,setDefect]=useState(""),[createOpen,setCreateOpen]=useState(false);
   const [product,setProduct]=useState<OrderProduct|null>(null),[parent,setParent]=useState("");

@@ -191,6 +191,17 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
     }
   };
 
+  useEffect(()=>{
+    const id=new URLSearchParams(window.location.search).get("reworkId");
+    if(!id||!/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(id))return;
+    const controller=new AbortController();
+    fetch("/api/qc/rework/"+id,{signal:controller.signal}).then(async r=>{
+      if(!r.ok)return;const data=await r.json();
+      if(!controller.signal.aborted){setSelectedRework(data.reworkOrder);setReworkEvents(data.events||[]);
+        setBeforeEvidence(data.evidence?.before||[]);setAfterEvidence(data.evidence?.after||[]);}
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[]);
   const handleStatusTransition = async (targetStatus: string) => {
     if (!selectedRework) return;
     setIsSubmitting(true);

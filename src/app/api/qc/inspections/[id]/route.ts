@@ -9,6 +9,7 @@ import { recordAuditEvent } from "@/lib/audit";
 
 const updateInspectionItemSchema = z.object({
   id: z.string().uuid(),
+  reviewed: z.boolean().optional(),
   result: z.enum(["pass", "fail", "na"]),
   measuredValue: z.number().nullable().optional(),
   remarks: z.string().nullable().optional(),
@@ -80,7 +81,7 @@ export async function GET(
       const headerRes = await client.query(
         `SELECT qi.id, qi.stage, qi.inspection_number, qi.status,
                 qi.inspected_quantity, qi.accepted_quantity, qi.rework_quantity, qi.rejected_quantity,
-                qi.notes, qi.submitted_at, qi.approved_at, qi.created_at, qi.updated_at,
+                qi.notes, qi.submitted_at, qi.approved_at, qi.created_at, qi.updated_at, qi.quality_requirements,
                 po.id AS order_id, po.order_number, po.priority AS order_priority,
                 poi.id AS order_item_id, poi.batch_number, poi.ordered_quantity,
                 p.id AS product_id, p.name AS product_name, p.sku, p.material, p.finish,
@@ -111,7 +112,7 @@ export async function GET(
 
       const itemsRes = await client.query(
         `SELECT id, piece_number, item_name, item_type, result,
-                measured_value, nominal_value, tolerance_mm, unit, remarks
+                measured_value, nominal_value, tolerance_mm, unit, remarks, verified_at
          FROM qc_inspection_items
          WHERE tenant_id = $1 AND inspection_id = $2
          ORDER BY piece_number ASC, created_at ASC`,
@@ -221,20 +222,19 @@ export async function PATCH(
         }
 
         if (items && items.length > 0) {
-          for (const it of items) {
-            await client.query(
-              `UPDATE qc_inspection_items
-               SET result = CASE 
-                              WHEN item_type = 'measurement' AND $1::numeric IS NOT NULL AND tolerance_mm IS NOT NULL AND nominal_value IS NOT NULL
-                                   AND ABS($1::numeric - nominal_value) > tolerance_mm THEN 'fail'
-                              ELSE $2
-                            END,
-                   measured_value = COALESCE($1, measured_value),
-                   remarks = COALESCE($3, remarks)
-               WHERE id = $4 AND inspection_id = $5 AND tenant_id = $6`,
-              [it.measuredValue ?? null, it.result, it.remarks || null, it.id, inspectionId, session.user.tenantId]
-            );
-          }
+          if (new Set(items.map(i=>i.id)).size!==items.length) throw new Error("INVALID:Duplicate checklist item.");
+          const updated=await client.query(`UPDATE qc_inspection_items q SET
+            result=CASE WHEN q.item_type='measurement' AND x.measured IS NOT NULL AND q.tolerance_mm IS NOT NULL
+              AND q.nominal_value IS NOT NULL AND abs(x.measured-q.nominal_value)>q.tolerance_mm THEN 'fail' ELSE x.result END,
+            measured_value=CASE WHEN x.has_measured THEN x.measured ELSE q.measured_value END, remarks=coalesce(x.remarks,q.remarks),
+            verified_at=CASE WHEN x.reviewed THEN now()
+              WHEN q.result IS DISTINCT FROM x.result OR (x.has_measured AND q.measured_value IS DISTINCT FROM x.measured)
+              THEN NULL ELSE q.verified_at END
+            FROM jsonb_to_recordset($1::jsonb) AS x(id uuid,result text,measured numeric,has_measured boolean,remarks text,reviewed boolean)
+            WHERE q.id=x.id AND q.inspection_id=$2 AND q.tenant_id=$3`,
+            [JSON.stringify(items.map(i=>({id:i.id,result:i.result,measured:i.measuredValue??null,has_measured:i.measuredValue!==undefined,remarks:i.remarks||null,reviewed:i.reviewed===true}))),
+              inspectionId,session.user.tenantId]);
+          if (updated.rowCount!==items.length) throw new Error("INVALID:Checklist item does not belong to this inspection.");
         }
 
         if (defects !== undefined) {
@@ -295,6 +295,20 @@ export async function PATCH(
         const finalRejected = rejectedQuantity !== undefined ? rejectedQuantity : current.rejected_quantity;
 
         if (submit) {
+          {
+            const pending = await client.query(`SELECT count(*)::int AS count FROM qc_inspection_items
+              WHERE tenant_id=$1 AND inspection_id=$2 AND
+                (verified_at IS NULL OR (item_type='measurement' AND measured_value IS NULL))`,
+              [session.user.tenantId,inspectionId]);
+            if (pending.rows[0].count) throw new Error(`INVALID:${pending.rows[0].count} checklist items still need review or a measurement.`);
+            const failed=await client.query(`SELECT count(DISTINCT piece_number)::int pieces,
+              count(*) FILTER (WHERE nullif(trim(remarks),'') IS NULL)::int missing_notes
+              FROM qc_inspection_items WHERE tenant_id=$1 AND inspection_id=$2 AND result='fail'`,
+              [session.user.tenantId,inspectionId]);
+            if (failed.rows[0].missing_notes) throw new Error("INVALID:Add notes to failed checklist items.");
+            if (failed.rows[0].pieces>finalRework+finalRejected)
+              throw new Error("INVALID:Failed pieces must be included in rework or rejected quantities.");
+          }
           const total = finalAccepted + finalRework + finalRejected;
           if (total !== current.inspected_quantity) {
             throw new Error(

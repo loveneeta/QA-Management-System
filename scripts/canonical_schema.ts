@@ -1186,6 +1186,7 @@ export async function applyCanonicalSchema(client: Client) {
         REVOKE UPDATE, DELETE ON quality_case_events FROM qa_app_user;
         REVOKE UPDATE, DELETE ON qc_evidence FROM qa_app_user;
         REVOKE UPDATE, DELETE ON quality_case_evidence, qc_photo_templates, qc_test_templates, whatsapp_channels FROM qa_app_user;
+        REVOKE UPDATE, DELETE ON qc_checklist_versions, quality_cost_entries FROM qa_app_user;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO qa_app_user;
         GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO qa_app_user;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO qa_app_user;

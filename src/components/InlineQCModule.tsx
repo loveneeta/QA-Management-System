@@ -104,6 +104,8 @@ interface InspectionSummary {
 }
 
 interface InspectionItemDetail {
+  verified_at?: string|null;
+  reviewed?: boolean;
   id: string;
   piece_number: number;
   item_name: string;
@@ -347,7 +349,7 @@ export function InlineQCModule({
   // Checklist Item Result Toggle
   const handleItemResultChange = (itemId: string, newResult: "pass" | "fail" | "na") => {
     setLocalItems((prev) =>
-      prev.map((item) => (item.id === itemId ? { ...item, result: newResult } : item))
+      prev.map((item) => (item.id === itemId ? { ...item, result: newResult, reviewed:true } : item))
     );
   };
 
@@ -365,7 +367,7 @@ export function InlineQCModule({
         return {
           ...item,
           measured_value: val,
-          result: newResult,
+          result: newResult, reviewed:false,
         };
       })
     );
@@ -418,6 +420,7 @@ export function InlineQCModule({
       const itemsPayload = localItems.map((it) => ({
         id: it.id,
         result: it.result,
+        reviewed: it.reviewed ?? !!it.verified_at,
         measuredValue: it.measured_value,
         remarks: it.remarks,
       }));
@@ -898,6 +901,7 @@ export function InlineQCModule({
                     <span className="font-mono font-bold text-sm text-qa-accent">
                       {activeInspection.inspection_number}
                     </span>
+                    <a href={`/qc/inspection/${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Open checklist</a>
                     <a href={`/qc/tests?inspectionId=${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Record tests</a>
                     <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded font-mono">
                       Order: {activeInspection.order_number}
@@ -939,7 +943,7 @@ export function InlineQCModule({
                   const pieceItems = localItems.filter((it) => it.piece_number === pNum);
                   const pieceDefects = localDefects.filter((df) => df.piece_number === pNum);
                   const hasFails = pieceItems.some((it) => it.result === "fail") || pieceDefects.length > 0;
-                  const allPass = pieceItems.length > 0 && pieceItems.every((it) => it.result === "pass") && pieceDefects.length === 0;
+                  const allPass = pieceItems.length > 0 && pieceItems.every((it) => (it.reviewed ?? !!it.verified_at) && it.result === "pass") && pieceDefects.length === 0;
 
                   return (
                     <button
@@ -983,6 +987,11 @@ export function InlineQCModule({
                   </span>
                 </div>
 
+                <button type="button" className="border px-3 py-2 text-sm" onClick={()=>setLocalItems(items=>items.map(i=>
+                  i.piece_number===activePiece && (i.item_type!=="measurement" || i.measured_value!=null) ? {...i,reviewed:true} : i))}>
+                  Confirm displayed results for this piece
+                </button>
+                <p className="text-xs">Reviewed: {localItems.filter(i=>i.piece_number===activePiece&&(i.reviewed ?? !!i.verified_at)).length} / {localItems.filter(i=>i.piece_number===activePiece).length}</p>
                 <div className="space-y-3">
                   {localItems
                     .filter((it) => it.piece_number === activePiece)
@@ -1002,7 +1011,11 @@ export function InlineQCModule({
                           key={item.id}
                           className="p-3 bg-qa-bg rounded-lg border border-qa-border text-xs space-y-2"
                         >
-                          <div className="flex items-start justify-between gap-2">
+                          {item.result==="fail"&&<label className="block text-sm">Failure notes
+                      <input className="mt-1 w-full border bg-white px-2 py-2" value={item.remarks||""}
+                        onChange={e=>setLocalItems(items=>items.map(i=>i.id===item.id?{...i,remarks:e.target.value}:i))}/>
+                    </label>}
+                    <div className="flex items-start justify-between gap-2">
                             <div>
                               <span className="font-semibold text-qa-navy block">{item.item_name}</span>
                               <span className="text-[10px] text-qa-muted uppercase font-mono">
@@ -1016,7 +1029,7 @@ export function InlineQCModule({
                                 type="button"
                                 onClick={() => handleItemResultChange(item.id, "pass")}
                                 className={`px-2 py-1 rounded font-bold text-[10px] transition ${
-                                  item.result === "pass"
+                                  (item.reviewed ?? !!item.verified_at) && item.result === "pass"
                                     ? "bg-emerald-600 text-white shadow-sm"
                                     : "bg-slate-200 text-slate-700 hover:bg-slate-300"
                                 }`}
@@ -1334,7 +1347,8 @@ export function InlineQCModule({
                     </button>
                     <button
                       type="button"
-                      disabled={savingProtocol || acceptedQty + reworkQty + rejectedQty !== activeInspection.inspected_quantity}
+                      disabled={savingProtocol || acceptedQty + reworkQty + rejectedQty !== activeInspection.inspected_quantity ||
+                        localItems.some(i=>!(i.reviewed ?? !!i.verified_at) || (i.item_type==="measurement" && i.measured_value==null))}
                       onClick={() => handleSaveProtocol(true)}
                       className={`px-4 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 shadow transition ${
                         acceptedQty + reworkQty + rejectedQty === activeInspection.inspected_quantity

@@ -332,7 +332,7 @@ export async function POST(req: NextRequest) {
           type: "measurement", unit: "mm", nominalMm: Number(value),
           toleranceMm: itemData.tolerance_mm == null ? undefined : Number(itemData.tolerance_mm),
         }));
-        const itemsToInsert: TemplateChecklistItem[] = [
+        const baseline: TemplateChecklistItem[] = [
           ...dimensions,
           {
             id: "chk-joint",
@@ -357,7 +357,13 @@ export async function POST(req: NextRequest) {
         ];
 
         // 7. If Polishing Sequence configured, append configurable polishing checkpoints (PRD 7.4)
-        if (polishingSequenceId || stage === "midline") {
+        const itemsToInsert: TemplateChecklistItem[] = requirements.checklist
+          ? requirements.checklist.items.map((item: {name:string;type:string;unit?:string;nominal?:number;tolerance?:number}, index:number) => ({
+              id: "configured-"+index, name:item.name, type:item.type, unit:item.unit,
+              nominalMm:item.nominal, toleranceMm:item.tolerance,
+            }))
+          : baseline;
+        if (!requirements.checklist && (polishingSequenceId || stage === "midline")) {
           const seqRes = await client.query(
             `SELECT step_number, step_name, process_type, inspection_criteria
              FROM qc_polishing_sequences
@@ -376,7 +382,7 @@ export async function POST(req: NextRequest) {
         }
 
         // 8. Generate inspection checklist line items for Piece 1 through Piece N
-        if (stage === "final") {
+        if (!requirements.checklist && stage === "final") {
           itemsToInsert.push(
             { id: "chk-stability", name: "Structural Stability & Weight-bearing Test", type: "checklist" },
             { id: "chk-cleanliness", name: "Cleanliness & Protective Wiping", type: "checklist" },

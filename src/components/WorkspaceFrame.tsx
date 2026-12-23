@@ -21,6 +21,7 @@ const groups: { title: string; items: Entry[] }[] = [
     { label: "Products", href: "/products", icon: Package },
   ] },
   { title: "Quality", items: [
+    { label: "My work & traceability", href: "/operations", icon: ClipboardList },
     { label: "Inline inspection", href: "/qc/inline", icon: ClipboardCheck },
     { label: "Midline inspection", href: "/workspace/midline_qc", icon: ScanLine },
     { label: "Rework", href: "/workspace/rework", icon: RotateCcw },
@@ -71,7 +72,7 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
     canOpenWorkspace(item.href, user?.roleId || "") &&
     navWords.every(word => (group.title + " " + item.label).toLowerCase().includes(word))
   )})).filter(group => group.items.length > 0);
-  const inQuality=pathname.startsWith("/qc/")||pathname.startsWith("/quality")||pathname.startsWith("/complaints")||
+  const inQuality=pathname.startsWith("/qc/")||pathname.startsWith("/quality")||pathname.startsWith("/operations")||pathname.startsWith("/complaints")||
     pathname.startsWith("/workspace/midline_qc")||pathname.startsWith("/workspace/final_qc")||pathname.startsWith("/workspace/rework");
   const mobileItems = [
     { label: "Home", href: "/", icon: LayoutDashboard },

@@ -77,6 +77,7 @@ export default function QCConfigPage() {
         {stages.map(s=><option key={s} value={s}>{s.replaceAll('_',' ')}</option>)}</select></label>
       {!catalog.categories.length&&<p className="text-sm text-amber-700 sm:col-span-2">Create a product category before setting photo or test rules.</p>}
     </section>
+    <Link href="/qc/checklists" className="inline-block border border-blue-700 px-4 py-2 text-blue-700">Manage product checklists</Link>
     <section className="rounded-2xl border bg-white p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3"><div>
         <h2 className="text-lg font-semibold">Configuration editor</h2>

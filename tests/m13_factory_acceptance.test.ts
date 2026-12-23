@@ -20,7 +20,7 @@ import {
 import { GET as getQualityConfigHandler } from "../src/app/api/qc/config/route";
 import { POST as saveTestResultHandler } from "../src/app/api/qc/test-results/route";
 import { POST as createInspectionHandler, GET as listInspectionsHandler } from "../src/app/api/qc/inspections/route";
-import { GET as getInspectionHandler, PATCH as updateInspectionHandler } from "../src/app/api/qc/inspections/[id]/route";
+import { GET as getInspectionHandler, PATCH as patchInspectionHandler } from "../src/app/api/qc/inspections/[id]/route";
 import { POST as approveInspectionHandler } from "../src/app/api/qc/inspections/[id]/approve/route";
 import { POST as uploadEvidenceHandler } from "../src/app/api/qc/evidence/upload/route";
 import { GET as viewEvidenceHandler } from "../src/app/api/qc/evidence/[id]/view/route";
@@ -42,6 +42,19 @@ function makeJsonRequest(url: string, method: string, sessionId?: string, body?:
     init.body = JSON.stringify(body);
   }
   return new NextRequest(url, init);
+}
+
+// Existing FAT submissions explicitly simulate an inspector reviewing each checklist.
+async function updateInspectionHandler(req:NextRequest, context:{params:Promise<{id:string}>}) {
+  const body=await req.clone().json();
+  if(body.submit && !body.items) {
+    const {id}=await context.params;
+    const rows=await adminPool.query("SELECT id,item_type,nominal_value FROM qc_inspection_items WHERE inspection_id=$1",[id]);
+    body.items=rows.rows.map(r=>({id:r.id,result:"pass",reviewed:true,
+      measuredValue:r.item_type==="measurement"?Number(r.nominal_value??0):null}));
+    req=new NextRequest(req.url,{method:"PATCH",headers:req.headers,body:JSON.stringify(body)});
+  }
+  return patchInspectionHandler(req,context);
 }
 
 async function runM13FactoryAcceptanceTests() {
