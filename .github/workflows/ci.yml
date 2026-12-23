@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, "feature/**", "qa-workflow-mobile-fixes"]
   pull_request:
     branches: [main]
 
@@ -64,6 +64,18 @@ jobs:
           DATABASE_PORT: 5432
           PG_SUPERUSER: postgres
           PG_SUPERUSER_PASSWORD: postgres
+
+      - name: Seed isolated CI senior management and UAT fixtures
+        run: |
+          npx tsx scripts/seed_senior_staging.ts
+          npx tsx scripts/provision_senior_qa.ts
+        env:
+          PGPORT: 5432
+          QA_CI_FRESH_DATABASE: "true"
+          DATABASE_ADMIN_URL: postgresql://qa_admin:qa_admin_local_pw_2026@127.0.0.1:5432/qa_management
+          DATABASE_APP_URL: postgresql://qa_app_user:qa_app_local_pw_2026@127.0.0.1:5432/qa_management
+          SENIOR_QA_EMAIL: senior.qa@noblecrafts.com
+          SENIOR_QA_PASSWORD: SeniorQA2026!
 
       - name: 6. Automated regression test suite
         run: npm test

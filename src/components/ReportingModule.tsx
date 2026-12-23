@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   BarChart3,
   TrendingUp,
@@ -184,6 +185,8 @@ export function ReportingModule({
   // Export / Print Modal
   const [exporting, setExporting] = useState(false);
   const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [exportType,setExportType]=useState<"inspections"|"kpi_summary"|"defects">("inspections");
+  const [exportFormat,setExportFormat]=useState<"csv"|"xlsx"|"pdf">("csv");
 
   const canExport =
     user?.isSuperAdmin ||
@@ -263,7 +266,7 @@ export function ReportingModule({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          format: "csv",
+          format: exportFormat, reportType: exportType,
           from: dates.from,
           to: dates.to,
           stage: stageFilter !== "ALL" ? stageFilter : undefined,
@@ -278,7 +281,10 @@ export function ReportingModule({
       }
 
       // Trigger browser download
-      const blob = new Blob([data.content], { type: "text/csv;charset=utf-8;" });
+      const content = data.contentBase64
+        ? Uint8Array.from(atob(data.contentBase64),c=>c.charCodeAt(0)) : data.content;
+      const blob = new Blob([content], { type: exportFormat==="pdf"?"application/pdf":
+        exportFormat==="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.setAttribute("href", url);
@@ -312,6 +318,9 @@ export function ReportingModule({
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/quality#analytics" className="border border-slate-400 bg-white px-3 py-2 text-sm font-semibold text-slate-900">
+              Floor heatmap & trends
+            </Link>
             <button
               onClick={() => {
                 loadDashboardData();
@@ -333,14 +342,24 @@ export function ReportingModule({
             </button>
 
             {canExport && (
+              <>
+              <select aria-label="Report type" value={exportType} onChange={e=>setExportType(e.target.value as typeof exportType)}
+                className="border bg-white px-2 py-2 text-sm text-slate-900">
+                <option value="inspections">Inspections</option><option value="kpi_summary">KPI summary</option><option value="defects">Defects</option>
+              </select>
+              <select aria-label="Export format" value={exportFormat} onChange={e=>setExportFormat(e.target.value as typeof exportFormat)}
+                className="border bg-white px-2 py-2 text-sm text-slate-900">
+                <option value="csv">CSV</option><option value="xlsx">Excel</option><option value="pdf">PDF</option>
+              </select>
               <button
                 onClick={handleExportCSV}
                 disabled={exporting}
                 className="px-4 py-2 bg-gradient-to-r from-qa-accent to-blue-600 hover:from-blue-600 hover:to-qa-accent rounded-xl text-xs font-bold text-white shadow-lg shadow-qa-accent/25 flex items-center gap-2 transition disabled:opacity-50"
               >
                 {exporting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                <span>Export CSV</span>
+                <span>Export report</span>
               </button>
+              </>
             )}
           </div>
         </div>

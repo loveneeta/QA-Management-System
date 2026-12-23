@@ -9,24 +9,24 @@ export default {
     extend: {
       colors: {
         qa: {
-          navy: "#17365D",
-          blue: "#1F4E79",
-          accent: "#2874C7",
-          bg: "#F5F7FA",
+          navy: "#34366e",
+          blue: "#454783",
+          accent: "#5754c9",
+          bg: "#f5f5fc",
           surface: "#FFFFFF",
-          border: "#D9E1EA",
-          text: "#2B3440",
-          muted: "#667085",
-          success: "#16804A",
-          warning: "#B7791F",
-          danger: "#C0392B",
-          info: "#2874C7",
+          border: "#e1e2f0",
+          text: "#252641",
+          muted: "#62647a",
+          success: "#16734c",
+          warning: "#a76312",
+          danger: "#b73545",
+          info: "#5754c9",
         },
       },
       fontFamily: {
         sans: [
+          "system-ui",
           "Arial",
-          "Helvetica",
           "sans-serif",
         ],
         mono: [

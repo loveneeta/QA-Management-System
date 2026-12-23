@@ -4,24 +4,25 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
-import { processAndSaveEvidence } from "@/lib/evidence";
+import { processAndSaveEvidence, EvidenceValidationError } from "@/lib/evidence";
 import { deleteTenantFile } from "@/lib/storage";
 import path from "path";
 
 const uploadEvidenceSchema = z.object({
   inspectionId: z.string().uuid(),
-  pieceNumber: z.number().int().min(1).max(5).nullable().optional(),
+  pieceNumber: z.number().int().min(1).max(10000).nullable().optional(),
   defectId: z.string().uuid().nullable().optional(),
   inspectionItemId: z.string().uuid().nullable().optional(),
   reworkOrderId: z.string().uuid().nullable().optional(),
   evidenceType: z
     .enum(["inspection_photo", "defect_photo", "rework_before", "rework_after"])
     .default("inspection_photo"),
+  photoCategory: z.string().trim().min(1).max(50).optional(),
   originalImageBase64: z.string().min(10),
   watermarkedImageBase64: z.string().nullable().optional(),
-  fileName: z.string().optional(),
+  fileName: z.string().max(180).optional(),
   deviceCapturedAt: z.string().datetime().optional(),
-  cameraMetadata: z.record(z.unknown()).optional(),
+  cameraMetadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -62,7 +63,9 @@ export async function POST(req: NextRequest) {
     pieceNumber,
     defectId,
     inspectionItemId,
+    reworkOrderId,
     evidenceType,
+    photoCategory,
     originalImageBase64,
     watermarkedImageBase64,
     fileName,
@@ -79,10 +82,10 @@ export async function POST(req: NextRequest) {
       isSuperAdmin: session.user.isSuperAdmin,
     },
     async (client) => {
-      // 1. Verify inspection belongs to current tenant and load metadata for watermark
+      // 1. Verify inspection belongs to current tenant and load metadata for authoritative watermark
       const inspRes = await client.query(
-        `SELECT qi.id, qi.inspection_number, qi.stage, qi.order_id, qi.order_item_id,
-                qi.product_id, po.order_number, p.sku, p.name AS product_name,
+        `SELECT qi.id, qi.inspection_number, qi.stage, qi.status, qi.inspector_id, qi.order_id, qi.order_item_id,
+                qi.product_id, qi.inspected_quantity, qi.quality_requirements, po.order_number, p.sku, p.name AS product_name,
                 c.name AS company_name, c.watermark_text,
                 u.full_name AS inspector_name
          FROM qc_inspections qi
@@ -98,60 +101,124 @@ export async function POST(req: NextRequest) {
         return { error: "Inspection not found or access denied.", status: 404 };
       }
       const insp = inspRes.rows[0];
+      if (pieceNumber != null && pieceNumber > insp.inspected_quantity) {
+        return { error: "Piece number exceeds the inspected quantity.", status: 400 };
+      }
+      if (inspectionItemId && !(await client.query(
+        "SELECT 1 FROM qc_inspection_items WHERE tenant_id=$1 AND inspection_id=$2 AND id=$3",
+        [tenantId,inspectionId,inspectionItemId]
+      )).rowCount) return { error:"Inspection item does not belong to this inspection.", status:400 };
+      const canUploadAll = ["QA_MANAGER", "COMPANY_ADMIN"].includes(session.user.roleId);
+      if (!canUploadAll && insp.inspector_id !== session.user.userId) {
+        return { error: "This inspection is not assigned to you.", status: 403 };
+      }
+      if (["inspection_photo", "defect_photo"].includes(evidenceType) &&
+          !["draft", "assigned", "in_progress"].includes(insp.status)) {
+        return { error: "Submitted inspections cannot receive new inspection photographs.", status: 409 };
+      }
+      if (photoCategory) {
+        if (insp.quality_requirements) {
+          if (!insp.quality_requirements.photos.some((photo: {photo_code:string}) => photo.photo_code === photoCategory)) {
+            return { error: "Photo category is not part of this inspection’s saved requirements.", status: 400 };
+          }
+        } else {
+          const configured = await client.query(
+            `SELECT 1 FROM qc_photo_templates t JOIN products p ON p.category_id=t.category_id AND p.tenant_id=t.tenant_id
+             WHERE t.tenant_id=$1 AND p.id=$2 AND t.stage=$3 AND t.photo_code=$4 AND t.active
+               AND NOT EXISTS(SELECT 1 FROM qc_photo_templates newer WHERE newer.tenant_id=t.tenant_id
+                 AND newer.category_id=t.category_id AND newer.stage=t.stage
+                 AND newer.photo_code=t.photo_code AND newer.version>t.version)`,
+            [tenantId, insp.product_id, insp.stage, photoCategory]
+          );
+          if (!configured.rowCount) return { error: "Photo category is not configured for this product and stage.", status: 400 };
+        }
+      }
 
-      // 2. If defectId specified, verify defect belongs to this inspection & tenant
+      // 2. BUG-005 FIX: Fail closed if defectId does not belong to (tenantId, inspectionId)
       let defectCode: string | null = null;
       if (defectId) {
         const defectRes = await client.query(
           `SELECT defect_code FROM qc_defects WHERE tenant_id = $1 AND id = $2 AND inspection_id = $3`,
           [tenantId, defectId, inspectionId]
         );
-        if (defectRes.rows.length > 0) {
-          defectCode = defectRes.rows[0].defect_code;
+        if (defectRes.rows.length === 0) {
+          return { error: "Invalid defectId: defect not found on this inspection.", status: 400 };
+        }
+        defectCode = defectRes.rows[0].defect_code;
+      }
+
+      // 3. BUG-005 FIX: Fail closed if reworkOrderId does not belong to tenantId
+      if (reworkOrderId) {
+          const rwRes = await client.query(
+          `SELECT id FROM rework_orders WHERE tenant_id = $1 AND id = $2 AND (original_inspection_id=$3 OR reinspection_id=$3)`,
+          [tenantId, reworkOrderId, inspectionId]
+        );
+        if (rwRes.rows.length === 0) {
+          return { error: "Invalid reworkOrderId: rework order not found in this company.", status: 400 };
         }
       }
 
-      // 3. Process, hash, and persist dual-copy evidence to private storage
-      const stored = await processAndSaveEvidence({
-        tenantId,
-        inspectionId,
-        orderId: insp.order_id,
-        orderItemId: insp.order_item_id,
-        pieceNumber,
-        defectId,
-        inspectionItemId,
-        evidenceType,
-        originalImageBase64,
-        watermarkedImageBase64,
-        fileName,
-        deviceCapturedAt,
-        createdBy: session.user.userId,
-        companyName: insp.company_name,
-        companyWatermark: insp.watermark_text || "CONFIDENTIAL QA",
-        orderNumber: insp.order_number,
-        sku: insp.sku,
-        inspectionNumber: insp.inspection_number,
-        inspectorName: session.user.fullName,
-        defectCode,
-        cameraMetadata,
-      });
+      // 4. Validate, decode, hash, watermark server-side, generate WebP derivatives & persist
+      let stored;
+      try {
+        stored = await processAndSaveEvidence({
+          tenantId,
+          inspectionId,
+          orderId: insp.order_id,
+          orderItemId: insp.order_item_id,
+          pieceNumber,
+          defectId,
+          inspectionItemId,
+          evidenceType,
+          originalImageBase64,
+          watermarkedImageBase64,
+          fileName,
+          deviceCapturedAt,
+          createdBy: session.user.userId,
+          companyName: insp.company_name,
+          companyWatermark: insp.watermark_text || "CONFIDENTIAL QA",
+          orderNumber: insp.order_number,
+          sku: insp.sku,
+          inspectionNumber: insp.inspection_number,
+          inspectorName: session.user.fullName,
+          defectCode,
+          cameraMetadata,
+        });
+      } catch (err) {
+        if (err instanceof EvidenceValidationError) {
+          return { error: err.message, status: err.status };
+        }
+        throw err;
+      }
 
-      // 4. Insert into qc_evidence under RLS & record audit log (with rollback protection)
+      // 5. Duplicate detection within tenant by server-computed SHA-256 original hash
+      const dupRes = await client.query(
+        `SELECT id FROM qc_evidence WHERE tenant_id = $1 AND sha256_original = $2 LIMIT 1`,
+        [tenantId, stored.sha256Original]
+      );
+      const isDuplicate = (dupRes.rowCount || 0) > 0;
+      const duplicateOfEvidenceId = isDuplicate ? dupRes.rows[0].id : null;
+
+      // 6. Insert into qc_evidence under RLS & record audit log (with storage rollback protection)
       let evidence;
       try {
         const insertRes = await client.query(
           `INSERT INTO qc_evidence (
             id, tenant_id, inspection_id, order_id, order_item_id, piece_number,
-            defect_id, inspection_item_id, evidence_type, original_file_path,
-            watermarked_file_path, file_name, file_size_bytes, mime_type,
-            sha256_original, sha256_watermarked, device_captured_at, server_received_at,
-            created_by, watermark_text_burned, metadata
+            defect_id, inspection_item_id, rework_order_id, evidence_type,
+            original_file_path, watermarked_file_path, derivative_file_path, thumbnail_file_path,
+            file_name, file_size_bytes, mime_type, image_width, image_height,
+            sha256_original, sha256_watermarked, sha256_derivative,
+            device_captured_at, server_received_at, created_by, watermark_text_burned,
+            watermark_source, is_duplicate, duplicate_of_evidence_id, metadata, photo_category
           ) VALUES (
             $1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10,
             $11, $12, $13, $14,
-            $15, $16, $17, $18,
-            $19, $20, $21
+            $15, $16, $17, $18, $19,
+            $20, $21, $22,
+            $23, $24, $25, $26,
+            $27, $28, $29, $30, $31
           ) RETURNING *`,
           [
             stored.id,
@@ -162,60 +229,72 @@ export async function POST(req: NextRequest) {
             pieceNumber || null,
             defectId || null,
             inspectionItemId || null,
+            reworkOrderId || null,
             evidenceType,
             stored.originalFilePath,
             stored.watermarkedFilePath,
+            stored.derivativeFilePath,
+            stored.thumbnailFilePath,
             stored.fileName,
             stored.fileSizeBytes,
             stored.mimeType,
+            stored.imageWidth,
+            stored.imageHeight,
             stored.sha256Original,
             stored.sha256Watermarked,
+            stored.sha256Derivative,
             stored.deviceCapturedAt,
             stored.serverReceivedAt,
             session.user.userId,
             stored.watermarkTextBurned,
-            JSON.stringify(cameraMetadata || {}),
+            stored.watermarkSource,
+            isDuplicate,
+            duplicateOfEvidenceId,
+            JSON.stringify({
+              ...(cameraMetadata || {}),
+              clientWatermarkIgnored: Boolean(watermarkedImageBase64),
+            }),
+            photoCategory || null,
           ]
         );
-
         evidence = insertRes.rows[0];
-
-        // 5. Append-only Audit Log
-        await recordAuditEvent({
-          tenantId,
-          userId: session.user.userId,
-          actorRole: session.user.roleId,
-          action: "EVIDENCE_CAPTURED",
-          entityType: "qc_evidence",
-          entityId: evidence.id,
-          changes: {
-            inspectionId,
-            pieceNumber,
-            defectId,
-            evidenceType,
-            sha256Original: stored.sha256Original,
-            serverReceivedAt: stored.serverReceivedAt.toISOString(),
-          },
-          ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1",
-        });
       } catch (dbErr) {
-        // Rollback uploaded files to prevent orphaned storage objects
-        await Promise.all([
-          deleteTenantFile({
-            tenantId,
-            subfolder: `evidence/${inspectionId}`,
-            fileName: path.basename(stored.originalFilePath),
-          }).catch(() => {}),
-          deleteTenantFile({
-            tenantId,
-            subfolder: `evidence/${inspectionId}`,
-            fileName: path.basename(stored.watermarkedFilePath),
-          }).catch(() => {}),
-        ]);
+        const subfolder = `evidence/${inspectionId}`;
+        for (const p of [
+          stored.originalFilePath,
+          stored.watermarkedFilePath,
+          stored.derivativeFilePath,
+          stored.thumbnailFilePath,
+        ]) {
+          await deleteTenantFile({ tenantId, subfolder, fileName: path.basename(p) }).catch(() => {});
+        }
         throw dbErr;
       }
 
-      return { evidence };
+      await recordAuditEvent({
+        tenantId,
+        userId: session.user.userId,
+        actorRole: session.user.roleId,
+        action: "EVIDENCE_UPLOADED",
+        entityType: "qc_evidence",
+        entityId: evidence.id,
+        changes: {
+          inspectionId,
+          pieceNumber,
+          defectId,
+          reworkOrderId,
+          evidenceType,
+          mimeType: stored.mimeType,
+          imageWidth: stored.imageWidth,
+          imageHeight: stored.imageHeight,
+          sha256Original: stored.sha256Original,
+          watermarkSource: stored.watermarkSource,
+          isDuplicate,
+          duplicateOfEvidenceId,
+        },
+      });
+
+      return { evidence, status: 201 };
     }
   );
 
@@ -223,5 +302,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: uploadResult.error }, { status: uploadResult.status });
   }
 
-  return NextResponse.json({ evidence: uploadResult.evidence }, { status: 201 });
+  return NextResponse.json(
+    { success: true, evidence: uploadResult.evidence },
+    { status: 201 }
+  );
 }

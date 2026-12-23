@@ -13,7 +13,7 @@ const uploadDrawingSchema = z.object({
   fileName: z.string().min(1).max(255),
   mimeType: z.string().min(1).max(100).default("application/pdf"),
   fileBase64: z.string().min(1),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export async function GET(

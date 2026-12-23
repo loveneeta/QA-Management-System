@@ -10,7 +10,7 @@ const updateCompanySchema = z.object({
   watermarkText: z.string().min(2).max(100).optional(),
   address: z.string().max(500).optional(),
   phone: z.string().max(50).optional(),
-  email: z.string().email().optional(),
+  email: z.union([z.string().email(), z.literal("")]).optional(),
   logoUrl: z.string().url().or(z.string().startsWith("/")).optional(),
 });
 
@@ -95,9 +95,9 @@ export async function PATCH(req: NextRequest) {
          SET 
            name = COALESCE($1, name),
            watermark_text = COALESCE($2, watermark_text),
-           address = COALESCE($3, address),
-           phone = COALESCE($4, phone),
-           email = COALESCE($5, email),
+           address = CASE WHEN $3::text IS NULL THEN address ELSE NULLIF($3,'') END,
+           phone = CASE WHEN $4::text IS NULL THEN phone ELSE NULLIF($4,'') END,
+           email = CASE WHEN $5::text IS NULL THEN email ELSE NULLIF($5,'') END,
            logo_url = COALESCE($6, logo_url),
            updated_at = NOW()
          WHERE id = $7
@@ -105,9 +105,9 @@ export async function PATCH(req: NextRequest) {
         [
           data.name || null,
           data.watermarkText || null,
-          data.address || null,
-          data.phone || null,
-          data.email || null,
+          data.address ?? null,
+          data.phone ?? null,
+          data.email ?? null,
           data.logoUrl || null,
           session.user.tenantId,
         ]

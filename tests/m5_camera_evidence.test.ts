@@ -7,6 +7,7 @@ import { processAndSaveEvidence } from "../src/lib/evidence";
 import { getTenantFile } from "../src/lib/storage";
 import path from "path";
 import fs from "fs/promises";
+import sharp from "sharp";
 
 async function runM5Tests() {
   console.log("\n=======================================================");
@@ -138,10 +139,8 @@ async function runM5Tests() {
     console.log("\n--- 2. Dual-Copy Evidence Processing & Authoritative Timestamps ---");
 
     // Create sample raw camera frame (synthetic 100x100 JPEG buffer)
-    const rawImageBuffer = Buffer.from(
-      "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
-      "base64"
-    );
+    const rawImageBuffer = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#7290aa" } })
+      .jpeg().toBuffer();
     const rawImageBase64 = rawImageBuffer.toString("base64");
 
     // Client device provides a manipulated or differing timestamp (e.g. 2 hours in the past)
@@ -260,37 +259,37 @@ async function runM5Tests() {
 
     // Negative Test: Attempted UPDATE on qc_evidence must be rejected
     await withTenantContext({ tenantId: tenantAId, userId: inspectorAId }, async (tClient) => {
-      let updateError: Error | null = null;
+      let updateError: (Error & { code?: string }) | null = null;
       try {
         await tClient.query(
           `UPDATE qc_evidence SET file_name = 'tampered_name.jpg' WHERE id = $1`,
           [storedEvidence.id]
         );
       } catch (err: unknown) {
-        updateError = err as Error;
+        updateError = err as Error & { code?: string };
       }
-      assert.ok(updateError, "Database trigger must block UPDATE on qc_evidence");
+      assert.ok(updateError, "Database must block UPDATE on qc_evidence");
       assert.ok(
-        updateError?.message.includes("immutable") || updateError?.message.includes("prohibited"),
-        "Error message confirms append-only immutability"
+        updateError?.code === "42501" || updateError?.message.includes("immutable") || updateError?.message.includes("prohibited"),
+        "Permissions or the trigger must enforce append-only immutability"
       );
-      console.log("  [PASS] NEGATIVE TEST: Attempted UPDATE on evidence rejected by trigger");
+      console.log("  [PASS] NEGATIVE TEST: Attempted UPDATE on evidence rejected");
     });
 
     // Negative Test: Attempted DELETE on qc_evidence must be rejected
     await withTenantContext({ tenantId: tenantAId, userId: inspectorAId }, async (tClient) => {
-      let deleteError: Error | null = null;
+      let deleteError: (Error & { code?: string }) | null = null;
       try {
         await tClient.query(`DELETE FROM qc_evidence WHERE id = $1`, [storedEvidence.id]);
       } catch (err: unknown) {
-        deleteError = err as Error;
+        deleteError = err as Error & { code?: string };
       }
-      assert.ok(deleteError, "Database trigger must block DELETE on qc_evidence");
+      assert.ok(deleteError, "Database must block DELETE on qc_evidence");
       assert.ok(
-        deleteError?.message.includes("Non-repudiation violation") || deleteError?.message.includes("cannot be deleted"),
-        "Error message confirms evidence records cannot be deleted"
+        deleteError?.code === "42501" || deleteError?.message.includes("Non-repudiation violation") || deleteError?.message.includes("cannot be deleted"),
+        "Permissions or the trigger must prevent evidence deletion"
       );
-      console.log("  [PASS] NEGATIVE TEST: Attempted DELETE on evidence rejected by trigger");
+      console.log("  [PASS] NEGATIVE TEST: Attempted DELETE on evidence rejected");
     });
 
     // -----------------------------------------------------------------

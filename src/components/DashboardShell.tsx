@@ -1,7 +1,16 @@
 "use client";
+import { ProductDimensionPreview } from "./ProductDimensionPreview";
+import { DxfReview } from "./DxfReview";
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { WorkspaceFrame } from "./WorkspaceFrame";
+import { RoutingFields, emptyRouting, type RoutingFieldsValue } from "./RoutingFields";
+import { canOpenWorkspace } from "@/lib/auth/workspace-access";
+import { hasPermission } from "@/lib/auth/roles";
+import { SearchSelect } from "./SearchSelect";
+import { FloorManager } from "./FloorManager";
+import Link from "next/link";
 import { InlineQCModule } from "./InlineQCModule";
 import { MidlineQCModule } from "./MidlineQCModule";
 import ReworkModule from "./ReworkModule";
@@ -221,10 +230,18 @@ export function DashboardShell({
   const [availableRoles, setAvailableRoles] = useState<RoleDefinitionItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [categoryName, setCategoryName] = useState("");
+  const [categoryCode, setCategoryCode] = useState("");
+  const [categoryError, setCategoryError] = useState("");
+  const [savingCategory, setSavingCategory] = useState(false);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [showAddCustomer, setShowAddCustomer] = useState(false);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [customerError, setCustomerError] = useState("");
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switchingTenant, setSwitchingTenant] = useState(false);
 
   // Toast
@@ -257,7 +274,8 @@ export function DashboardShell({
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteFullName, setInviteFullName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
-  const [invitePassword, setInvitePassword] = useState("Inspect2026!");
+  const [invitePhone, setInvitePhone] = useState("");
+  const [invitePassword, setInvitePassword] = useState("");
   const [inviteRoleId, setInviteRoleId] = useState("QA_INSPECTOR");
   const [inviteFloorIds, setInviteFloorIds] = useState<string[]>([]);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -266,9 +284,10 @@ export function DashboardShell({
   // Edit User Modal
   const [editingUser, setEditingUser] = useState<UserMember | null>(null);
   const [editRoleId, setEditRoleId] = useState("");
-  const [editStatus, setEditStatus] = useState<"active" | "suspended" | "disabled">("active");
+  const [editStatus, setEditStatus] = useState<"active" | "suspended" | "inactive">("active");
   const [editFloorIds, setEditFloorIds] = useState<string[]>([]);
   const [savingUser, setSavingUser] = useState(false);
+  const [editUserError, setEditUserError] = useState("");
 
   // Company Profile Form
   const [companyName, setCompanyName] = useState("");
@@ -283,12 +302,12 @@ export function DashboardShell({
   const [newProdSku, setNewProdSku] = useState("");
   const [newProdName, setNewProdName] = useState("");
   const [newProdCatId, setNewProdCatId] = useState("");
-  const [newProdMaterial, setNewProdMaterial] = useState("Solid Teak Wood");
-  const [newProdFinish, setNewProdFinish] = useState("Natural Matte Polyurethane");
-  const [newProdLength, setNewProdLength] = useState<number>(2000);
-  const [newProdWidth, setNewProdWidth] = useState<number>(1000);
-  const [newProdHeight, setNewProdHeight] = useState<number>(760);
-  const [newProdTolerance, setNewProdTolerance] = useState<number>(2.0);
+  const [newProdMaterial, setNewProdMaterial] = useState("");
+  const [newProdFinish, setNewProdFinish] = useState("");
+  const [newProdLength, setNewProdLength] = useState("");
+  const [newProdWidth, setNewProdWidth] = useState("");
+  const [newProdHeight, setNewProdHeight] = useState("");
+  const [newProdTolerance, setNewProdTolerance] = useState("");
   const [newProdDesc, setNewProdDesc] = useState("");
   const [addingProduct, setAddingProduct] = useState(false);
   const [productError, setProductError] = useState<string | null>(null);
@@ -309,10 +328,10 @@ export function DashboardShell({
   const [showAddOrder, setShowAddOrder] = useState(false);
   const [orderCustId, setOrderCustId] = useState("");
   const [orderNum, setOrderNum] = useState("");
-  const [orderTargetDate, setOrderTargetDate] = useState("2026-12-15");
+  const [orderTargetDate, setOrderTargetDate] = useState("");
   const [orderPriority, setOrderPriority] = useState<"standard" | "rush" | "urgent">("standard");
   const [orderNotes, setOrderNotes] = useState("");
-  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; batch: string }[]>([]);
+  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; batch: string; routing: RoutingFieldsValue }[]>([]);
   const [addingOrder, setAddingOrder] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
 
@@ -466,6 +485,67 @@ export function DashboardShell({
     }
   };
 
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCategoryError("");
+    setSavingCategory(true);
+    try {
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: categoryName.trim(), code: categoryCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCategoryError(data.error || "Could not create category.");
+        return;
+      }
+      setCategories(prev => [...prev, { ...data.category, product_count: 0 }].sort((a, b) => a.name.localeCompare(b.name)));
+      setNewProdCatId(data.category.id);
+      setCategoryName("");
+      setCategoryCode("");
+      setShowAddCategory(false);
+      showToast("success", `Category '${data.category.name}' created.`);
+    } catch {
+      setCategoryError("Could not create category. Please try again.");
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSaveMember = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setSavingUser(true); setEditUserError("");
+    try {
+      const res = await fetch(`/api/users/${editingUser.id}`, { method:"PATCH", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({roleId:editRoleId,status:editStatus,floorIds:editFloorIds}) });
+      const data = await res.json();
+      if (!res.ok) {setEditUserError(data.error || "Could not update member.");return;}
+      setEditingUser(null);showToast("success","Member updated.");await loadData();
+    } catch {setEditUserError("Could not update member.");} finally {setSavingUser(false);}
+  };
+
+  const handleInviteMember = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setInviteError(null);
+    setInvitingUser(true);
+    try {
+      const res = await fetch("/api/users", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName: inviteFullName.trim(), email: inviteEmail.trim(), phone: invitePhone.trim() || undefined, roleId: inviteRoleId,
+          initialPassword: invitePassword, floorIds: inviteFloorIds }) });
+      const data = await res.json();
+      if (!res.ok) { setInviteError(data.error || "Could not add member."); return; }
+      setShowInviteModal(false);
+      setInviteFullName(""); setInviteEmail(""); setInvitePhone(""); setInvitePassword(""); setInviteFloorIds([]);
+      setInviteRoleId("QA_INSPECTOR");
+      showToast("success", "Member added to the company.");
+      await loadData();
+    } catch {
+      setInviteError("Could not add member. Please try again.");
+    } finally { setInvitingUser(false); }
+  };
+
   // Create Product
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -482,10 +562,10 @@ export function DashboardShell({
           categoryId: newProdCatId || undefined,
           material: newProdMaterial,
           finish: newProdFinish,
-          lengthMm: Number(newProdLength),
-          widthMm: Number(newProdWidth),
-          heightMm: Number(newProdHeight),
-          toleranceMm: Number(newProdTolerance),
+          lengthMm: newProdLength?Number(newProdLength):undefined,
+          widthMm: newProdWidth?Number(newProdWidth):undefined,
+          heightMm: newProdHeight?Number(newProdHeight):undefined,
+          toleranceMm: newProdTolerance?Number(newProdTolerance):undefined,
           description: newProdDesc || undefined,
         }),
       });
@@ -499,6 +579,7 @@ export function DashboardShell({
       setNewProdSku("");
       setNewProdName("");
       setNewProdDesc("");
+      setNewProdMaterial("");setNewProdFinish("");setNewProdLength("");setNewProdWidth("");setNewProdHeight("");setNewProdTolerance("");
       setShowAddProduct(false);
       showToast("success", `Product '${data.product.sku}' registered in master catalog.`);
 
@@ -521,16 +602,13 @@ export function DashboardShell({
     setUploadingDrawing(true);
 
     try {
-      let filePayloadBase64 = cadFileBase64;
-      let finalFileName = selectedCadFile ? selectedCadFile.name : `${dwgNumber}-${dwgVersion}.pdf`;
-      let finalMimeType = selectedCadFile ? (selectedCadFile.type || "application/pdf") : "application/pdf";
-
-      if (!filePayloadBase64) {
-        // Fallback for simulation if no file picked
-        filePayloadBase64 = Buffer.from(
-          `%PDF-1.4 Blueprint for ${selectedProductForCad.sku} Version ${dwgVersion} with Verified Checksum`
-        ).toString("base64");
+      if (!selectedCadFile || !cadFileBase64) {
+        showToast("error", "Select a CAD file and wait for it to finish loading.");
+        return;
       }
+      const filePayloadBase64 = cadFileBase64;
+      const finalFileName = selectedCadFile.name;
+      const finalMimeType = /\.dxf$/i.test(finalFileName) ? "application/dxf" : (selectedCadFile.type || "application/octet-stream");
 
       const res = await fetch(`/api/products/${selectedProductForCad.id}/drawings`, {
         method: "POST",
@@ -610,6 +688,38 @@ export function DashboardShell({
   };
 
   // Create Production Order
+  const handleCreateCustomer = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (savingCustomer) return;
+    const form = new FormData(e.currentTarget);
+    setCustomerError("");
+    setSavingCustomer(true);
+    try {
+      const res = await fetch("/api/customers", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: String(form.get("code") || "").trim(),
+          name: String(form.get("name") || "").trim(),
+          contactEmail: String(form.get("contactEmail") || "").trim() || undefined,
+          phone: String(form.get("phone") || "").trim() || undefined,
+          address: String(form.get("address") || "").trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.customer) {
+        setCustomerError(data.error || "Could not create customer.");
+        return;
+      }
+      const customer: CustomerItem = { ...data.customer, order_count: 0 };
+      setCustomers(prev => [...prev.filter(c => c.id !== customer.id), customer].sort((a,b) => a.name.localeCompare(b.name)));
+      setOrderCustId(customer.id);
+      setShowAddCustomer(false);
+      showToast("success", "Customer created and selected.");
+    } catch {
+      setCustomerError("Could not create customer. Please try again.");
+    } finally { setSavingCustomer(false); }
+  };
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setOrderError(null);
@@ -635,6 +745,7 @@ export function DashboardShell({
             productId: item.productId,
             orderedQuantity: Number(item.quantity),
             batchNumber: item.batch || undefined,
+            routing: item.routing,
           })),
         }),
       });
@@ -665,10 +776,12 @@ export function DashboardShell({
 
   // Filtered lists
   const filteredProducts = products.filter(
-    (p) =>
+    (p) => (categoryFilter === "ALL" || p.category_id === categoryFilter || (categoryFilter === "NONE" && !p.category_id)) && (
       p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
       p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
-      (p.material && p.material.toLowerCase().includes(productSearch.toLowerCase()))
+      (p.material && p.material.toLowerCase().includes(productSearch.toLowerCase())) ||
+      (p.category_name || "").toLowerCase().includes(productSearch.toLowerCase()) ||
+      (p.category_code || "").toLowerCase().includes(productSearch.toLowerCase()))
   );
 
   const filteredOrders = orders.filter(
@@ -708,70 +821,9 @@ export function DashboardShell({
         </div>
       )}
 
-      {/* Top Application Bar */}
-      <header className="bg-qa-navy text-white border-b border-slate-700 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="md:hidden p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-qa-blue focus:outline-none"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-lg bg-qa-accent flex items-center justify-center text-white shadow">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="font-bold text-base tracking-tight block leading-tight">QA Management</span>
-                <span className="text-[10px] text-slate-300 font-mono tracking-wider uppercase block">
-                  {company?.code ? `Tenant: ${company.code}` : "Enterprise Multi-Tenant"}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {tenants.length > 1 && (
-              <div className="relative">
-                <select
-                  value={user?.tenantId || ""}
-                  onChange={(e) => handleSwitchTenant(e.target.value)}
-                  disabled={switchingTenant}
-                  className="bg-qa-blue text-white text-xs font-semibold py-1.5 px-3 pr-8 rounded-lg border border-slate-600 focus:outline-none focus:ring-1 focus:ring-qa-accent appearance-none cursor-pointer"
-                >
-                  {tenants.map((t) => (
-                    <option key={t.tenant_id} value={t.tenant_id}>
-                      {t.tenant_name} ({t.tenant_code})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-300 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            )}
-
-            <div className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-200 border border-slate-600">
-              <span className="w-1.5 h-1.5 rounded-full bg-qa-success mr-1.5"></span>
-              {user?.roleId}
-            </div>
-
-            <div className="text-right hidden sm:block">
-              <div className="text-xs font-semibold text-white leading-tight">{user?.fullName}</div>
-              <div className="text-[11px] text-slate-300 leading-tight">{user?.email}</div>
-            </div>
-
-            <button
-              onClick={handleLogout}
-              title="Sign Out"
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-qa-blue transition"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
+      <WorkspaceFrame profile={user} tenants={tenants} onSwitch={handleSwitchTenant}
+        switching={switchingTenant} onLogout={handleLogout}>
+        <main className="min-w-0 space-y-6">
       {/* UAT Safe Mode Banner */}
       {(company?.code === "NOBLE_UAT" || user?.tenantName?.includes("UAT")) && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-950 px-4 py-2 text-xs font-medium flex items-center justify-between">
@@ -809,347 +861,7 @@ export function DashboardShell({
         </div>
       )}
 
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="md:hidden bg-qa-navy text-white border-b border-slate-700 px-4 py-3 space-y-2">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Navigation</div>
-          <button
-            onClick={() => { setActiveTab("inline_qc"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "inline_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-              <span>Inline QC</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("midline_qc"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "midline_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-              <span>Midline QC</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("rework"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "rework" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <RotateCcw className="w-4 h-4 text-qa-accent" />
-              <span>Rework & Rejections</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("final_qc"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "final_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Truck className="w-4 h-4 text-qa-accent" />
-              <span>Final QC & Dispatch</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("reports"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "reports" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-qa-accent" />
-              <span>Reports & Analytics</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("launch"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "launch" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Rocket className="w-4 h-4 text-emerald-400" />
-              <span>Production Launch</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Products & CAD</span>
-            </span>
-            <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded">{products.length}</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("orders"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "orders" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Package className="w-4 h-4" />
-              <span>Production Orders</span>
-            </span>
-            <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded">{orders.length}</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("overview"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "overview" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>Workspace & Security</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("team"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "team" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>Team & Users</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("company"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "company" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Company & Watermark</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("floors"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "floors" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            <span>Factory Floors</span>
-          </button>
-        </div>
-      )}
 
-      {/* Main Body Layout */}
-      <div className="flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 gap-6">
-        {/* Sidebar Navigation */}
-        <aside className="w-64 shrink-0 hidden md:block">
-          <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm p-4 sticky top-22">
-            <div className="p-3 bg-qa-bg rounded-lg border border-qa-border mb-4">
-              <div className="flex items-center gap-2 text-qa-navy font-semibold text-xs mb-1">
-                <Building2 className="w-3.5 h-3.5 text-qa-accent" />
-                <span>Active Company</span>
-              </div>
-              <div className="text-sm font-bold text-qa-navy truncate">{user?.tenantName || "Platform View"}</div>
-              <div className="text-[11px] text-qa-muted font-mono mt-0.5">ID: {user?.tenantId?.slice(0, 8)}...</div>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Production Masters
-                </div>
-                <nav className="space-y-1">
-                  <button
-                    onClick={() => setActiveTab("products")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "products" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <FileSpreadsheet className="w-4 h-4 text-qa-accent" />
-                      <span>Products & CAD</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "products" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {products.length}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("orders")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "orders" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Package className="w-4 h-4 text-qa-accent" />
-                      <span>Production Orders</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "orders" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {orders.length}
-                    </span>
-                  </button>
-                </nav>
-              </div>
-
-              <div>
-                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Organization & Setup
-                </div>
-                <nav className="space-y-1">
-                  <button
-                    onClick={() => setActiveTab("overview")}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "overview" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <Layers className="w-4 h-4" />
-                    <span>Workspace Overview</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("team")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "team" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Users className="w-4 h-4" />
-                      <span>Team & Users</span>
-                    </span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 text-slate-600">
-                      {teamMembers.length}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("company")}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "company" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <Settings className="w-4 h-4" />
-                    <span>Company Profile</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("floors")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "floors" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Building2 className="w-4 h-4" />
-                      <span>Factory Floors</span>
-                    </span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 text-slate-600">
-                      {floors.length}
-                    </span>
-                  </button>
-                </nav>
-              </div>
-
-              <div>
-                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Quality Control
-                </div>
-                <div className="space-y-1 text-qa-muted text-xs">
-                  <button
-                    onClick={() => setActiveTab("inline_qc")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "inline_qc"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-                      <span>Inline QC</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("midline_qc")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "midline_qc"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-                      <span>Midline QC</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("rework")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "rework"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <RotateCcw className="w-4 h-4 text-qa-accent" />
-                      <span>Rework & Rejections</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("final_qc")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "final_qc"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Truck className="w-4 h-4 text-qa-accent" />
-                      <span>Final QC & Dispatch</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("reports")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "reports"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <BarChart3 className="w-4 h-4 text-qa-accent" />
-                      <span>Reports & Analytics</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("launch")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "launch"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Rocket className="w-4 h-4 text-emerald-500" />
-                      <span>Production Launch</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Main Workspace Area */}
-        <main className="flex-1 min-w-0">
           {/* TAB: INLINE QC (FIRST-5 PIECES PROTOCOL) */}
           {activeTab === "inline_qc" && (
             <InlineQCModule
@@ -1217,15 +929,31 @@ export function DashboardShell({
                     Manage products, specifications, dimensional tolerances, and CAD blueprints.
                   </p>
                 </div>
-                <button
+                {hasPermission(user?.roleId || "", "products:manage") && <button
                   onClick={() => setShowAddProduct(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Register Product</span>
-                </button>
+                </button>}
               </div>
 
+              <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor="product-category-filter" className="block text-xs font-semibold text-qa-navy mb-1">Product category</label>
+                  <select id="product-category-filter" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
+                    className="w-full bg-qa-surface border border-qa-border rounded-lg px-3 py-2 text-sm">
+                    <option value="ALL">All categories</option>
+                    <option value="NONE">Uncategorized</option>
+                    {categories.map(c => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
+                  </select>
+                </div>
+                {hasPermission(user?.roleId || "", "products:manage") && <button type="button"
+                  onClick={() => { setCategoryError(""); setShowAddCategory(true); }}
+                  className="px-4 py-2 rounded-lg border border-qa-border bg-qa-surface text-qa-navy text-sm font-semibold">
+                  + Create category
+                </button>}
+              </div>
               {/* Search Bar */}
               <div className="relative">
                 <Search className="w-4 h-4 text-qa-muted absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1241,7 +969,7 @@ export function DashboardShell({
               {/* Products Table */}
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                  <table data-mobile-cards className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">SKU / Product</th>
@@ -1263,30 +991,30 @@ export function DashboardShell({
                       ) : (
                         filteredProducts.map((p) => (
                           <tr key={p.id} className="hover:bg-slate-50 transition">
-                            <td className="px-4 py-3">
+                            <td data-label="Product" className="px-4 py-3">
                               <div className="font-mono font-bold text-qa-accent">{p.sku}</div>
                               <div className="font-semibold text-qa-navy mt-0.5">{p.name}</div>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="Category" className="px-4 py-3 whitespace-nowrap">
                               <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                                {p.category_code || "UNCATEGORIZED"}
+                                {p.category_name || p.category_code || "Uncategorized"}
                               </span>
                             </td>
-                            <td className="px-4 py-3">
+                            <td data-label="Material & finish" className="px-4 py-3">
                               <div className="font-medium text-qa-navy">{p.material || "Solid Wood"}</div>
                               <div className="text-[11px] text-qa-muted">{p.finish || "Natural Finish"}</div>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-qa-navy">
+                            <td data-label="Dimensions (mm)" className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-qa-navy">
                               {p.length_mm && p.width_mm && p.height_mm
                                 ? `${p.length_mm} × ${p.width_mm} × ${p.height_mm}`
                                 : "—"}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="Tolerance" className="px-4 py-3 whitespace-nowrap">
                               <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-50 text-qa-accent border border-blue-200">
-                                ±{Number(p.tolerance_mm).toFixed(2)} mm
+                                {p.tolerance_mm==null?"Not specified":`±${Number(p.tolerance_mm).toFixed(2)} mm`}
                               </span>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="CAD drawing" className="px-4 py-3 whitespace-nowrap">
                               {p.current_drawings && p.current_drawings.length > 0 ? (
                                 <div className="flex items-center gap-1.5">
                                   <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-qa-success border border-emerald-200 font-mono text-[10px] font-bold">
@@ -1300,7 +1028,7 @@ export function DashboardShell({
                                 <span className="text-[11px] text-amber-600 font-medium italic">Pending CAD</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <td data-label="Actions" className="px-4 py-3 text-right whitespace-nowrap">
                               <button
                                 onClick={() => openCadDrawer(p)}
                                 className="px-2.5 py-1 text-xs font-semibold text-qa-accent hover:text-qa-navy hover:bg-slate-100 rounded transition flex items-center gap-1 ml-auto"
@@ -1329,10 +1057,10 @@ export function DashboardShell({
                     Manage customer batch orders, QC gate status, and dispatch schedules.
                   </p>
                 </div>
-                <button
+                {hasPermission(user?.roleId || "", "orders:manage") && <button
                   onClick={() => {
-                    if (products.length > 0 && orderItemsInput.length === 0) {
-                      setOrderItemsInput([{ productId: products[0].id, quantity: 50, batch: "BATCH-01" }]);
+                    if (orderItemsInput.length === 0) {
+                      setOrderItemsInput([{ productId: "", quantity: 1, batch: "", routing: emptyRouting() }]);
                     }
                     setShowAddOrder(true);
                   }}
@@ -1340,7 +1068,7 @@ export function DashboardShell({
                 >
                   <Plus className="w-4 h-4" />
                   <span>New Order</span>
-                </button>
+                </button>}
               </div>
 
               {/* Order Stats */}
@@ -1372,7 +1100,7 @@ export function DashboardShell({
               {/* Orders Table */}
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                  <table data-mobile-cards className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Order #</th>
@@ -1393,16 +1121,16 @@ export function DashboardShell({
                       ) : (
                         filteredOrders.map((ord) => (
                           <tr key={ord.id} className="hover:bg-slate-50 transition">
-                            <td className="px-4 py-3 font-mono font-bold text-qa-navy">
+                            <td data-label="Order" className="px-4 py-3 font-mono font-bold text-qa-navy">
                               {ord.order_number}
                             </td>
-                            <td className="px-4 py-3 font-semibold text-qa-navy">
+                            <td data-label="Customer" className="px-4 py-3 font-semibold text-qa-navy">
                               {ord.customer_name || "Direct Manufacturing"}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap text-qa-text">
+                            <td data-label="Target dispatch" className="px-4 py-3 whitespace-nowrap text-qa-text">
                               {new Date(ord.target_dispatch_date).toLocaleDateString()}
                             </td>
-                            <td className="px-4 py-3">
+                            <td data-label="Items & batches" className="px-4 py-3">
                               <div className="space-y-1">
                                 {ord.items.map((item) => (
                                   <div key={item.id} className="flex items-center gap-2">
@@ -1417,7 +1145,7 @@ export function DashboardShell({
                                 ))}
                               </div>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="Priority" className="px-4 py-3 whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                                   ord.priority === "urgent"
@@ -1430,7 +1158,7 @@ export function DashboardShell({
                                 {ord.priority}
                               </span>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="QC status" className="px-4 py-3 whitespace-nowrap">
                               {ord.status === "pending_inline_qc" && (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
                                   Awaiting First-5 Inline QC
@@ -1446,6 +1174,8 @@ export function DashboardShell({
                                   Final QC Cleared for Dispatch
                                 </span>
                               )}
+                              { !["pending_inline_qc","in_production","dispatch_ready"].includes(ord.status) &&
+                                <span className="font-semibold">{ord.status.replaceAll("_"," ")}</span>}
                             </td>
                           </tr>
                         ))
@@ -1459,36 +1189,50 @@ export function DashboardShell({
 
           {/* TAB: OVERVIEW, TEAM, COMPANY, FLOORS */}
           {activeTab === "overview" && (
-            <div className="space-y-6">
-              <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <div>
-                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">
-                    {company?.name || user?.tenantName || "Enterprise Workspace"}
-                  </h1>
-                  <p className="text-sm text-qa-muted mt-1">
-                    Quality management overview, active production volumes, and facility status.
-                  </p>
+            <div className="space-y-7">
+              <section className="overview-intro">
+                <svg className="overview-art" viewBox="0 0 220 155" aria-hidden="true">
+                  <circle cx="115" cy="76" r="66" fill="#ffffff" opacity=".09"/>
+                  <circle cx="115" cy="76" r="48" fill="none" stroke="#ffffff" opacity=".18"/>
+                  <g transform="rotate(-9 108 77)">
+                    <rect x="70" y="25" width="75" height="107" rx="10" fill="#dcd5ff"/>
+                    <rect x="78" y="35" width="59" height="88" rx="5" fill="#fff"/>
+                    <rect x="94" y="20" width="28" height="13" rx="5" fill="#b7a8ff"/>
+                    {[52,74,96].map((y,i)=><g key={y}>
+                      <circle cx="89" cy={y} r="6" fill={["#8edcc6","#ffd1a3","#b7a8ff"][i]}/>
+                      <path d={`M101 ${y-2}h25 M101 ${y+3}h17`} stroke="#a39acb" strokeWidth="2" strokeLinecap="round"/>
+                    </g>)}
+                  </g>
+                  <circle cx="151" cy="109" r="17" fill="#8edcc6"/>
+                  <path d="m143 109 5 5 10-11" fill="none" stroke="#245b51" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+                  <path d="M40 37v12m-6-6h12 M174 54v10m-5-5h10" stroke="#ffcfab" strokeWidth="3" strokeLinecap="round"/>
+                </svg>
+                <div className="overview-eyebrow"><ShieldCheck size={16}/> Quality operations</div>
+                <h1>Workspace overview</h1>
+                <p>Welcome{user?.fullName ? `, ${user.fullName.split(" ")[0]}` : ""}. Choose a task to get started.</p>
+                <div className="overview-company"><Building2 size={16}/>{company?.name || user?.tenantName || "Company workspace"}</div>
+              </section>
+              <section>
+                <div className="section-heading"><div><h2>Quick actions</h2><p>Common tasks for your quality team.</p></div></div>
+                <div className="quick-grid">
+                  {[
+                    { title: "Start inspection", text: "Open inline quality checks", href: "/qc/inline", icon: ClipboardCheck },
+                    { title: "Record test results", text: "Enter results for an inspection", href: "/qc/tests", icon: CheckCircle2 },
+                    { title: "Report a complaint", text: "Submit an issue with photos", href: "/complaints", icon: AlertTriangle },
+                    { title: "Review quality cases", text: "Track CAPA and quality trends", href: "/quality", icon: FileText },
+                  ].filter(item => canOpenWorkspace(item.href, user?.roleId || "")).map(({ title, text, href, icon: Icon }) => <Link key={href} href={href} className="quick-card">
+                    <span className="quick-icon"><Icon size={21}/></span><span><strong>{title}</strong><small>{text}</small></span>
+                    <ExternalLink size={15} className="quick-arrow"/>
+                  </Link>)}
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-5 border-t border-qa-border">
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Products</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{products.length}</div>
-                  </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Orders</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
-                  </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Factory Floors</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{floors.length}</div>
-                  </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Team Members</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{teamMembers.length}</div>
-                  </div>
+              </section>
+              <section>
+                <div className="section-heading"><div><h2>Workspace snapshot</h2><p>Current records in your company.</p></div></div>
+                <div className="snapshot-grid">
+                  {[["Products", products.length], ["Orders", orders.length], ["Factory floors", floors.length], ["Team members", teamMembers.length]].map(([label, count]) =>
+                    <div className="snapshot-item" key={label}><span>{label}</span><strong>{count}</strong></div>)}
                 </div>
-              </div>
+              </section>
             </div>
           )}
 
@@ -1501,13 +1245,13 @@ export function DashboardShell({
                     Manage company personnel, assign factory floors, and configure roles.
                   </p>
                 </div>
-                <button
+                {(user?.isSuperAdmin || hasPermission(user?.roleId || "", "company:manage_users")) && <button
                   onClick={() => setShowInviteModal(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Invite Member</span>
-                </button>
+                </button>}
               </div>
 
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
@@ -1519,6 +1263,7 @@ export function DashboardShell({
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Role</th>
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Assigned Floors</th>
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Status</th>
+                        <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-qa-border">
@@ -1527,7 +1272,13 @@ export function DashboardShell({
                           <td className="px-4 py-3 font-semibold text-qa-navy">{m.full_name} ({m.email})</td>
                           <td className="px-4 py-3 font-mono font-bold text-qa-accent">{m.role_id}</td>
                           <td className="px-4 py-3">{m.assigned_floors?.map((f) => f.code).join(", ") || "All Floors"}</td>
-                          <td className="px-4 py-3 font-semibold text-emerald-600">{m.membership_status.toUpperCase()}</td>
+                          <td className={`px-4 py-3 font-semibold ${m.membership_status==="active"?"text-emerald-700":"text-amber-700"}`}>{m.membership_status.toUpperCase()}</td>
+                          <td className="px-4 py-3">{(user?.isSuperAdmin || hasPermission(user?.roleId || "", "company:manage_users")) &&
+                            <button type="button" className="border border-qa-border bg-white px-3 py-2 text-qa-navy" onClick={()=>{
+                              setEditingUser(m);setEditRoleId(m.role_id);
+                              setEditStatus(m.membership_status as "active"|"suspended"|"inactive");
+                              setEditFloorIds(m.assigned_floors.map(f=>f.id));setEditUserError("");
+                            }}>Edit member</button>}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1701,28 +1452,9 @@ export function DashboardShell({
             </div>
           )}
 
-          {activeTab === "floors" && (
-            <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <div>
-                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Factory Floors</h1>
-                  <p className="text-sm text-qa-muted mt-1">
-                    Production areas, lines, and inspection stations.
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {floors.map((fl) => (
-                  <div key={fl.id} className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                    <h3 className="font-semibold text-qa-navy text-base">{fl.name} ({fl.code})</h3>
-                    <p className="text-xs text-qa-muted mt-1">{fl.description || "Active production line"}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {activeTab === "floors" && <FloorManager floors={floors}
+            canManage={hasPermission(user?.roleId || "", "company:manage_floors")} refresh={loadData}/>}
         </main>
-      </div>
 
       {/* CAD DRAWINGS & SPEC SHEET DRAWER */}
       {selectedProductForCad && (
@@ -1773,48 +1505,13 @@ export function DashboardShell({
                 </div>
               </div>
 
-              {/* Interactive Simulated CAD Blueprint Schematic */}
-              <div className="border border-slate-700 bg-slate-900 rounded-lg p-4 relative overflow-hidden shadow-inner">
-                <div className="flex items-center justify-between border-b border-slate-700 pb-2 mb-3">
-                  <div className="flex items-center gap-2 text-xs font-mono text-emerald-400">
-                    <FileCode className="w-4 h-4" />
-                    <span>CAD SCHEMATIC VIEWER (ISO 1101 STANDARD)</span>
-                  </div>
-                  <span className="text-[10px] font-mono text-slate-400">PROJECTION: FIRST ANGLE</span>
-                </div>
-
-                {/* Wireframe Canvas Simulation */}
-                <div className="h-48 border border-dashed border-slate-700 rounded flex items-center justify-center relative bg-slate-950/50">
-                  {/* Grid Lines */}
-                  <div
-                    className="absolute inset-0 opacity-15"
-                    style={{
-                      backgroundImage: "radial-gradient(#38bdf8 1px, transparent 1px)",
-                      backgroundSize: "16px 16px",
-                    }}
-                  />
-
-                  {/* Dimension Annotations */}
-                  <div className="relative border-2 border-sky-400/80 bg-sky-400/10 w-44 h-24 rounded flex flex-col justify-between p-2">
-                    <div className="flex justify-between items-center text-[9px] font-mono text-sky-300">
-                      <span>DATUM [A]</span>
-                      <span>TOL: ±{Number(selectedProductForCad.tolerance_mm).toFixed(1)}mm</span>
-                    </div>
-                    <div className="text-center font-mono text-[10px] font-bold text-white tracking-widest">
-                      {selectedProductForCad.sku}
-                    </div>
-                    <div className="flex justify-between items-center text-[9px] font-mono text-sky-300">
-                      <span>{selectedProductForCad.length_mm}mm</span>
-                      <span>{selectedProductForCad.height_mm}mm</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                  <span>SCALE: 1:20 • UNITS: MILLIMETERS</span>
-                  <span className="text-emerald-400 font-semibold">CHECKSUM INTEGRITY VERIFIED</span>
-                </div>
-              </div>
+              <ProductDimensionPreview
+                sku={selectedProductForCad.sku}
+                length={selectedProductForCad.length_mm}
+                width={selectedProductForCad.width_mm}
+                height={selectedProductForCad.height_mm}
+                tolerance={selectedProductForCad.tolerance_mm}
+              />
 
               {/* Version History & Drawing Files */}
               <div>
@@ -1822,7 +1519,7 @@ export function DashboardShell({
                   <h3 className="font-bold text-xs uppercase tracking-wider text-qa-navy">
                     Technical Drawing Version History
                   </h3>
-                  <button
+                  {hasPermission(user?.roleId || "", "cad:manage") && <button
                     onClick={() => {
                       setDwgNumber(`DWG-${selectedProductForCad.sku}`);
                       setDwgTitle(`CAD Blueprint - ${selectedProductForCad.name}`);
@@ -1833,7 +1530,7 @@ export function DashboardShell({
                   >
                     <UploadCloud className="w-3.5 h-3.5" />
                     <span>Upload New Version</span>
-                  </button>
+                  </button>}
                 </div>
 
                 <div className="space-y-2.5">
@@ -1842,7 +1539,7 @@ export function DashboardShell({
                       No CAD drawing versions registered for this product yet.
                     </div>
                   ) : (
-                    productDrawingsList.map((dwg) => (
+                    productDrawingsList.map((dwg, index) => (
                       <div
                         key={dwg.id}
                         className={`p-3.5 rounded-lg border text-xs flex flex-col gap-2 transition ${
@@ -1896,6 +1593,12 @@ export function DashboardShell({
                         </div>
 
                         {/* SHA-256 Non-Repudiation Checksum */}
+                        {dwg.file_name && /\.dxf$/i.test(dwg.file_name) && <DxfReview
+                          url={`/api/products/${selectedProductForCad.id}/drawings/${dwg.id}/view`}
+                          previousReview={productDrawingsList.slice(index + 1).find(d => d.drawing_number === dwg.drawing_number)?.metadata?.dimensionReview}
+                          catalog={{ length: selectedProductForCad.length_mm, width: selectedProductForCad.width_mm,
+                            height: selectedProductForCad.height_mm, tolerance: selectedProductForCad.tolerance_mm }}
+                        />}
                         <div className="bg-slate-900 text-slate-300 font-mono text-[10px] p-2 rounded flex items-center justify-between border border-slate-700">
                           <span className="text-emerald-400 font-bold shrink-0 mr-2">SHA-256:</span>
                           <span className="truncate">{dwg.sha256_checksum}</span>
@@ -1932,6 +1635,7 @@ export function DashboardShell({
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
+                          setCadFileBase64("");
                           setSelectedCadFile(file);
 
                           // Auto-fill drawing title from file name if empty
@@ -2031,6 +1735,99 @@ export function DashboardShell({
       )}
 
       {/* MODAL: ADD PRODUCT */}
+      {editingUser && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="edit-member-title" className="max-h-[90dvh] w-full max-w-lg overflow-y-auto border bg-white p-5">
+            <h2 id="edit-member-title" className="text-lg font-bold">Edit {editingUser.full_name}</h2>
+            <form onSubmit={handleSaveMember} className="mt-4 space-y-3 text-sm">
+              <label className="block font-semibold">Role
+                <select value={editRoleId} onChange={e=>setEditRoleId(e.target.value)} className="mt-1 block w-full border p-2">
+                  {availableRoles.filter(r=>r.isAssignable && (r.id!=="PLATFORM_SUPER_ADMIN"||user?.isSuperAdmin))
+                    .map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+                </select></label>
+              <label className="block font-semibold">Status
+                <select value={editStatus} onChange={e=>setEditStatus(e.target.value as typeof editStatus)} className="mt-1 block w-full border p-2">
+                  <option value="active">Active</option><option value="suspended">Suspended</option><option value="inactive">Inactive</option>
+                </select></label>
+              <fieldset><legend className="font-semibold">Assigned floors</legend>
+                {floors.map(f=><label key={f.id} className="flex items-center gap-2 py-1">
+                  <input type="checkbox" checked={editFloorIds.includes(f.id)} onChange={e=>setEditFloorIds(prev=>
+                    e.target.checked?[...prev,f.id]:prev.filter(id=>id!==f.id))}/>{f.name}</label>)}
+              </fieldset>
+              {editUserError&&<p role="alert" className="text-red-700">{editUserError}</p>}
+              <div className="flex justify-end gap-2"><button type="button" onClick={()=>setEditingUser(null)} className="border px-3 py-2">Cancel</button>
+                <button disabled={savingUser} className="bg-qa-navy px-3 py-2 text-white">{savingUser?"Saving…":"Save member"}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+      {showInviteModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="invite-member-title"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto border border-qa-border bg-white p-5 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 id="invite-member-title" className="text-lg font-bold text-qa-navy">Invite member</h2>
+              <button type="button" aria-label="Close" onClick={() => setShowInviteModal(false)}><X size={20}/></button>
+            </div>
+            <form onSubmit={handleInviteMember} className="space-y-3 text-sm">
+              <label className="block font-semibold">Full name
+                <input autoFocus required minLength={2} maxLength={100} value={inviteFullName} onChange={e=>setInviteFullName(e.target.value)}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/></label>
+              <label className="block font-semibold">Email address
+                <input required type="email" value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/></label>
+              <label className="block font-semibold">Phone number (optional)
+                <input type="tel" value={invitePhone} onChange={e=>setInvitePhone(e.target.value)} placeholder="Country code and number"
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/></label>
+              <label className="block font-semibold">Role
+                <select value={inviteRoleId} onChange={e=>setInviteRoleId(e.target.value)}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2">
+                  {availableRoles.filter(r=>r.isAssignable && (r.id!=="PLATFORM_SUPER_ADMIN" || user?.isSuperAdmin))
+                    .map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+                </select></label>
+              <label className="block font-semibold">Initial password
+                <input required type="password" autoComplete="new-password" minLength={8} value={invitePassword}
+                  onChange={e=>setInvitePassword(e.target.value)} className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+                <span className="text-xs font-normal text-qa-muted">At least 8 characters. Share securely with the member.</span>
+              </label>
+              <fieldset><legend className="font-semibold">Assigned floors</legend>
+                <div className="mt-2 grid gap-2">{floors.map(f=><label key={f.id} className="flex items-center gap-2">
+                  <input type="checkbox" checked={inviteFloorIds.includes(f.id)} onChange={e=>setInviteFloorIds(prev=>
+                    e.target.checked?[...prev,f.id]:prev.filter(id=>id!==f.id))}/>{f.name} ({f.code})</label>)}</div>
+              </fieldset>
+              {inviteError && <p role="alert" className="text-red-700">{inviteError}</p>}
+              <div className="flex justify-end gap-2 border-t border-qa-border pt-3">
+                <button type="button" onClick={()=>setShowInviteModal(false)} className="border px-4 py-2">Cancel</button>
+                <button disabled={invitingUser} className="bg-qa-navy px-4 py-2 font-semibold text-white disabled:opacity-50">
+                  {invitingUser?"Adding…":"Add member"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {showAddCategory && (
+        <div className="fixed inset-0 z-[80] bg-slate-900/50 flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="category-dialog-title"
+            className="w-full max-w-md rounded-xl bg-qa-surface border border-qa-border p-5 shadow-xl">
+            <h2 id="category-dialog-title" className="text-lg font-bold text-qa-navy">Create product category</h2>
+            <form onSubmit={handleCreateCategory} className="mt-4 space-y-4 text-sm">
+              <label className="block font-semibold">Category name
+                <input required minLength={2} maxLength={100} value={categoryName} onChange={e => setCategoryName(e.target.value)}
+                  placeholder="e.g. Dining Tables" className="mt-1 w-full rounded-lg border border-qa-border bg-qa-bg px-3 py-2" />
+              </label>
+              <label className="block font-semibold">Category code
+                <input required minLength={2} maxLength={50} value={categoryCode} onChange={e => setCategoryCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. DINING" className="mt-1 w-full rounded-lg border border-qa-border bg-qa-bg px-3 py-2" />
+              </label>
+              {categoryError && <p role="alert" className="text-red-700">{categoryError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowAddCategory(false)} className="px-3 py-2 rounded-lg border">Cancel</button>
+                <button disabled={savingCategory} className="px-4 py-2 rounded-lg bg-qa-navy text-white">{savingCategory ? "Saving…" : "Save category"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
       {showAddProduct && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-lg w-full p-5 space-y-4">
@@ -2063,21 +1860,10 @@ export function DashboardShell({
                     className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono uppercase"
                   />
                 </div>
-                <div>
-                  <label className="font-semibold text-qa-text block mb-1">Category</label>
-                  <select
-                    value={newProdCatId}
-                    onChange={(e) => setNewProdCatId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold"
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SearchSelect label="Product category" required value={newProdCatId} onChange={setNewProdCatId} options={categories.map(c=>({value:c.id,label:c.name+" ("+c.code+")"}))}/>
               </div>
+              <button type="button" onClick={() => { setCategoryError(""); setShowAddCategory(true); }}
+                className="text-qa-accent font-semibold underline">+ Create a new category</button>
 
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Product Name</label>
@@ -2118,7 +1904,7 @@ export function DashboardShell({
                   <input
                     type="number"
                     value={newProdLength}
-                    onChange={(e) => setNewProdLength(Number(e.target.value))}
+                    min={1} onChange={(e) => setNewProdLength(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
                   />
                 </div>
@@ -2127,7 +1913,7 @@ export function DashboardShell({
                   <input
                     type="number"
                     value={newProdWidth}
-                    onChange={(e) => setNewProdWidth(Number(e.target.value))}
+                    min={1} onChange={(e) => setNewProdWidth(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
                   />
                 </div>
@@ -2136,7 +1922,7 @@ export function DashboardShell({
                   <input
                     type="number"
                     value={newProdHeight}
-                    onChange={(e) => setNewProdHeight(Number(e.target.value))}
+                    min={1} onChange={(e) => setNewProdHeight(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
                   />
                 </div>
@@ -2146,12 +1932,16 @@ export function DashboardShell({
                     type="number"
                     step="0.1"
                     value={newProdTolerance}
-                    onChange={(e) => setNewProdTolerance(Number(e.target.value))}
+                    min="0.01" onChange={(e) => setNewProdTolerance(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono font-bold text-qa-accent"
                   />
                 </div>
               </div>
 
+              <label className="block font-semibold">Product description (optional)
+                <textarea value={newProdDesc} onChange={e=>setNewProdDesc(e.target.value)} rows={3}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+              </label>
               <div className="pt-3 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -2177,7 +1967,7 @@ export function DashboardShell({
       {/* MODAL: ADD ORDER */}
       {showAddOrder && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-xl w-full p-5 space-y-4">
+          <div role="dialog" aria-modal="true" aria-label="Schedule production order" className="max-h-[90dvh] overflow-y-auto bg-qa-surface border border-qa-border shadow-xl max-w-xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-qa-border pb-3">
               <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
                 <Package className="w-4 h-4 text-qa-accent" />
@@ -2207,21 +1997,10 @@ export function DashboardShell({
                     className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono uppercase"
                   />
                 </div>
-                <div>
-                  <label className="font-semibold text-qa-text block mb-1">Customer</label>
-                  <select
-                    value={orderCustId}
-                    onChange={(e) => setOrderCustId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold truncate"
-                  >
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SearchSelect label="Customer" required value={orderCustId} onChange={setOrderCustId} options={customers.map(c=>({value:c.id,label:c.name+" ("+c.code+")"}))}/>
               </div>
+              <button type="button" className="font-semibold text-blue-700 underline"
+                onClick={()=>{setCustomerError("");setShowAddCustomer(true);}}>+ Create customer</button>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -2251,27 +2030,18 @@ export function DashboardShell({
               {/* Order Items Section */}
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Order Line Items</label>
-                <div className="space-y-2 p-3 bg-qa-bg rounded-lg border border-qa-border overflow-hidden">
+                <div className="space-y-3 p-3 bg-qa-bg rounded-lg border border-qa-border">
                   {orderItemsInput.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2 w-full min-w-0">
-                      <select
-                        value={item.productId}
-                        onChange={(e) => {
-                          const updated = [...orderItemsInput];
-                          updated[idx].productId = e.target.value;
-                          setOrderItemsInput(updated);
-                        }}
-                        className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-qa-border rounded font-semibold text-xs truncate"
-                      >
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.sku} — {p.name}
-                          </option>
-                        ))}
-                      </select>
+                    <div key={idx} className="space-y-3 border-b border-qa-border pb-3">
+                    <div className="flex items-center gap-2 w-full min-w-0">
+                      <div className="min-w-0 flex-1"><SearchSelect label={`Product line ${idx+1}`} required value={item.productId}
+                        onChange={value=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,productId:value}:line))}
+                        options={products.map(p=>({value:p.id,label:`${p.sku} · ${p.name}`}))}/></div>
                       <input
                         type="number"
                         min="1"
+                        required
+                        aria-label={`Quantity for product line ${idx+1}`}
                         value={item.quantity}
                         onChange={(e) => {
                           const updated = [...orderItemsInput];
@@ -2291,17 +2061,17 @@ export function DashboardShell({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    <RoutingFields value={item.routing} onChange={routing=>setOrderItemsInput(current=>
+                      current.map((line,i)=>i===idx?{...line,routing}:line))}/>
+                    </div>
                   ))}
+                  {!products.length&&<p role="status" className="text-sm text-slate-600">Register a product before scheduling an order.</p>}
                   <button
                     type="button"
                     onClick={() => {
-                      if (products.length > 0) {
-                        setOrderItemsInput([
-                          ...orderItemsInput,
-                          { productId: products[0].id, quantity: 20, batch: `BATCH-${orderItemsInput.length + 1}` },
-                        ]);
-                      }
+                      setOrderItemsInput(current=>[...current,{productId:"",quantity:1,batch:"",routing:emptyRouting()}]);
                     }}
+                    disabled={!products.length}
                     className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1 mt-1"
                   >
                     <Plus className="w-3 h-3" />
@@ -2309,6 +2079,15 @@ export function DashboardShell({
                   </button>
                 </div>
               </div>
+              {orderItemsInput.map((item,idx)=><label key={idx} className="block font-semibold">
+                Batch number · line {idx+1} (optional)
+                <input value={item.batch} maxLength={100} onChange={e=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,batch:e.target.value}:line))}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+              </label>)}
+              <label className="block font-semibold">Order notes (optional)
+                <textarea value={orderNotes} onChange={e=>setOrderNotes(e.target.value)} rows={3}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+              </label>
 
               <div className="pt-3 flex items-center justify-end gap-2">
                 <button
@@ -2331,6 +2110,33 @@ export function DashboardShell({
           </div>
         </div>
       )}
+      {showAddCustomer && showAddOrder && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+        <div role="dialog" aria-modal="true" aria-labelledby="customer-title"
+          className="max-h-[90dvh] w-full max-w-md overflow-y-auto border bg-white p-5 shadow-xl">
+          <h2 id="customer-title" className="text-lg font-bold text-qa-navy">Create customer</h2>
+          <form onSubmit={handleCreateCustomer} className="mt-4 space-y-3 text-sm">
+            {[
+              ["name","Customer name",2,255,true,"text"],
+              ["code","Customer code",2,50,true,"text"],
+              ["contactEmail","Contact email",0,255,false,"email"],
+              ["phone","Phone",0,50,false,"tel"]
+            ].map(([name,label,min,max,required,type])=><label key={String(name)} className="block font-semibold">
+              {label}{!required&&" (optional)"}
+              <input name={String(name)} type={String(type)} required={Boolean(required)} minLength={Number(min)||undefined} maxLength={Number(max)}
+                autoFocus={name==="name"} className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+            </label>)}
+            <label className="block font-semibold">Address (optional)
+              <textarea name="address" rows={3} className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+            </label>
+            {customerError&&<p role="alert" className="text-red-700">{customerError}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={savingCustomer} onClick={()=>setShowAddCustomer(false)} className="border px-4 py-2">Cancel</button>
+              <button disabled={savingCustomer} className="bg-qa-navy px-4 py-2 font-semibold text-white">{savingCustomer?"Saving…":"Save customer"}</button>
+            </div>
+          </form>
+        </div>
+      </div>}
+      </WorkspaceFrame>
     </div>
   );
 }

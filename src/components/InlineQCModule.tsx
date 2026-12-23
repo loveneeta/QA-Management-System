@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { hasPermission } from "@/lib/auth/roles";
+import { SearchSelect } from "./SearchSelect";
+import { useDefectTypes } from "@/lib/quality/useDefectTypes";
 import { CameraEvidenceModal } from "./CameraEvidenceModal";
 import { EvidenceViewerModal, EvidenceItem } from "./EvidenceViewerModal";
 import {
@@ -101,6 +104,8 @@ interface InspectionSummary {
 }
 
 interface InspectionItemDetail {
+  verified_at?: string|null;
+  reviewed?: boolean;
   id: string;
   piece_number: number;
   item_name: string;
@@ -156,6 +161,7 @@ export function InlineQCModule({
   showToast: (type: "success" | "error", text: string) => void;
   onRefreshOrders: () => Promise<void>;
 }) {
+  const defectTypes = useDefectTypes();
   const [inspections, setInspections] = useState<InspectionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -170,6 +176,7 @@ export function InlineQCModule({
   const [selectedFloorId, setSelectedFloorId] = useState("");
   const [selectedDeptId, setSelectedDeptId] = useState("");
   const [createNotes, setCreateNotes] = useState("");
+  const [sampleQuantity, setSampleQuantity] = useState("");
   const [creating, setCreating] = useState(false);
 
   // Active Inspection Workspace Modal
@@ -228,6 +235,9 @@ export function InlineQCModule({
       if (res.ok) {
         const data = await res.json();
         setInspections(data.inspections || []);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast("error", data.error || "Could not load inspections.");
       }
     } catch {
       showToast("error", "Failed to load inline inspections");
@@ -287,6 +297,7 @@ export function InlineQCModule({
           floorId: selectedFloorId || undefined,
           departmentId: selectedDeptId || undefined,
           notes: createNotes || undefined,
+          inspectedQuantity: createStage==="inline"?undefined:Number(sampleQuantity),
         }),
       });
       const data = await res.json();
@@ -297,6 +308,7 @@ export function InlineQCModule({
       showToast("success", `First-5 Inspection ${data.inspection.inspection_number} initialized.`);
       setShowCreateModal(false);
       setCreateNotes("");
+      setSampleQuantity("");
       await fetchInspections();
       await onRefreshOrders();
       // Directly open workspace
@@ -322,7 +334,7 @@ export function InlineQCModule({
       setActiveInspection(insp);
       setLocalItems(insp.items || []);
       setLocalDefects(insp.defects || []);
-      setAcceptedQty(insp.accepted_quantity ?? 5);
+      setAcceptedQty(insp.accepted_quantity ?? 0);
       setReworkQty(insp.rework_quantity ?? 0);
       setRejectedQty(insp.rejected_quantity ?? 0);
       setActivePiece(1);
@@ -337,7 +349,7 @@ export function InlineQCModule({
   // Checklist Item Result Toggle
   const handleItemResultChange = (itemId: string, newResult: "pass" | "fail" | "na") => {
     setLocalItems((prev) =>
-      prev.map((item) => (item.id === itemId ? { ...item, result: newResult } : item))
+      prev.map((item) => (item.id === itemId ? { ...item, result: newResult, reviewed:true } : item))
     );
   };
 
@@ -355,7 +367,7 @@ export function InlineQCModule({
         return {
           ...item,
           measured_value: val,
-          result: newResult,
+          result: newResult, reviewed:false,
         };
       })
     );
@@ -363,7 +375,7 @@ export function InlineQCModule({
 
   // Drop CAD Defect Pin on Blueprint
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!activeInspection || activeInspection.status !== "draft") return;
+    if (!activeInspection || !["draft", "in_progress"].includes(activeInspection.status)) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * 100);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * 100);
@@ -395,10 +407,10 @@ export function InlineQCModule({
 
     // Quantity invariant check on client
     const sum = acceptedQty + reworkQty + rejectedQty;
-    if (submitForReview && sum !== 5) {
+    if (submitForReview && sum !== activeInspection.inspected_quantity) {
       showToast(
         "error",
-        `Invariant violation: Accepted (${acceptedQty}) + Rework (${reworkQty}) + Rejected (${rejectedQty}) = ${sum}. Total MUST equal exactly 5!`
+        `Accepted + rework + rejected must equal ${activeInspection.inspected_quantity}; currently ${sum}.`
       );
       return;
     }
@@ -408,11 +420,13 @@ export function InlineQCModule({
       const itemsPayload = localItems.map((it) => ({
         id: it.id,
         result: it.result,
+        reviewed: it.reviewed ?? !!it.verified_at,
         measuredValue: it.measured_value,
         remarks: it.remarks,
       }));
 
       const defectsPayload = localDefects.map((df) => ({
+        id: df.id,
         pieceNumber: df.piece_number,
         defectCode: df.defect_code,
         defectCategory: df.defect_category,
@@ -532,13 +546,13 @@ export function InlineQCModule({
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-qa-accent" : ""}`} />
           </button>
-          <button
+          {(hasPermission(user?.roleId || "", "qc:create") || hasPermission(user?.roleId || "", "qc:create_assigned")) && <button
             onClick={handleOpenCreate}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy text-white text-sm font-medium hover:bg-qa-blue shadow-sm transition"
           >
             <Plus className="w-4 h-4 text-qa-accent" />
             <span>New Inspection</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -631,7 +645,7 @@ export function InlineQCModule({
       {/* Inspections Table */}
       <div className="bg-qa-surface border border-qa-border rounded-xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table data-mobile-cards className="w-full text-left text-xs">
             <thead className="bg-qa-bg border-b border-qa-border text-qa-muted font-bold uppercase tracking-wider">
               <tr>
                 <th className="py-3 px-4">Inspection #</th>
@@ -655,7 +669,7 @@ export function InlineQCModule({
               ) : (
                 filteredInspections.map((insp) => (
                   <tr key={insp.id} className="hover:bg-qa-bg/50 transition">
-                    <td className="py-3 px-4 font-mono font-bold text-qa-navy">
+                    <td data-label="Inspection #" className="py-3 px-4 font-mono font-bold text-qa-navy">
                       <div className="flex items-center gap-1.5">
                         <span className="text-qa-accent font-semibold">{insp.inspection_number}</span>
                       </div>
@@ -678,13 +692,13 @@ export function InlineQCModule({
                         </span>
                       </div>
                     </td>
-                    <td className="py-3 px-4">
+                    <td data-label="Order & Line" className="py-3 px-4">
                       <span className="font-bold text-qa-navy font-mono">{insp.order_number}</span>
                       <span className="text-[10px] text-qa-muted block">
                         Batch: {insp.batch_number || "BATCH-1"} • Ordered: {insp.ordered_quantity} pcs
                       </span>
                     </td>
-                    <td className="py-3 px-4">
+                    <td data-label="Product & Drawing" className="py-3 px-4">
                       <span className="font-bold text-qa-navy">{insp.product_name}</span>
                       <div className="flex items-center gap-1.5 text-[10px] text-qa-muted font-mono mt-0.5">
                         <span className="bg-slate-100 px-1 py-0.2 rounded font-semibold text-slate-700">
@@ -697,17 +711,17 @@ export function InlineQCModule({
                         )}
                       </div>
                     </td>
-                    <td className="py-3 px-4">
+                    <td data-label="First-5 Protocol" className="py-3 px-4">
                       <div className="flex items-center gap-1 font-mono">
                         <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold text-[10px] border border-blue-200">
-                          5/5 Pieces Checked
+                          {insp.inspected_quantity} sampled
                         </span>
                       </div>
                       <span className="text-[10px] text-qa-muted block mt-0.5">
-                        Floor: {insp.floor_code || "FL-01"}
+                        Floor: {insp.floor_code || "Unassigned"}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono text-[11px]">
+                    <td data-label="Disposition" className="py-3 px-4 font-mono text-[11px]">
                       <div className="flex items-center gap-1.5">
                         <span className="text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.2 rounded" title="Accepted">
                           {insp.accepted_quantity} A
@@ -725,7 +739,7 @@ export function InlineQCModule({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4">
+                    <td data-label="Status" className="py-3 px-4">
                       <span
                         className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                           insp.status === "approved"
@@ -742,7 +756,7 @@ export function InlineQCModule({
                         {insp.status.replace("_", " ")}
                       </span>
                     </td>
-                    <td className="py-3 px-4">
+                    <td data-label="Clearance gate" className="py-3 px-4">
                       {insp.status === "approved" && insp.accepted_quantity === 5 ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded font-mono">
                           <Check className="w-3 h-3 text-emerald-600" />
@@ -755,12 +769,13 @@ export function InlineQCModule({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right space-x-1.5">
+                    <td data-label="Actions" className="py-3 px-4 text-right space-x-1.5">
+                      <a href={`/qc/inspection/${insp.id}`} className="mr-2 inline-block border border-qa-border px-2 py-1 text-[11px]">Details</a>
                       <button
                         onClick={() => handleOpenWorkspace(insp.id)}
                         className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-qa-navy font-semibold text-[11px] transition"
                       >
-                        {insp.status === "draft" ? "Inspect" : "View"}
+                        {["draft", "in_progress"].includes(insp.status) && (hasPermission(user?.roleId || "", "qc:update_all") || hasPermission(user?.roleId || "", "qc:update_assigned")) ? "Inspect" : "View"}
                       </button>
                       {(user?.roleId === "QA_MANAGER" || user?.isSuperAdmin) && insp.status === "submitted" && (
                         <button
@@ -818,70 +833,22 @@ export function InlineQCModule({
                 </select>
               </div>
 
-              <div>
-                <label className="font-semibold text-qa-text block mb-1">
-                  Select Order Line Item (Pending Clearance)
-                </label>
-                <select
-                  required
-                  value={`${selectedOrderId}|${selectedOrderItemId}`}
-                  onChange={(e) => {
-                    const [ordId, itId] = e.target.value.split("|");
-                    setSelectedOrderId(ordId);
-                    setSelectedOrderItemId(itId);
-                  }}
-                  className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold text-xs"
-                >
-                  {pendingOrderLines.map(({ order, item }) => (
-                    <option key={item.id} value={`${order.id}|${item.id}`}>
-                      {order.order_number} — {item.productName} ({item.sku}) [Ordered: {item.orderedQuantity}]
-                    </option>
-                  ))}
-                  {pendingOrderLines.length === 0 &&
-                    orders.flatMap((o) =>
-                      o.items.map((it) => (
-                        <option key={it.id} value={`${o.id}|${it.id}`}>
-                          {o.order_number} — {it.productName} ({it.sku})
-                        </option>
-                      ))
-                    )}
-                </select>
-              </div>
+              <SearchSelect label="Order line" required value={selectedOrderId && selectedOrderItemId ? `${selectedOrderId}|${selectedOrderItemId}` : ""}
+                onChange={value=>{const [order,item]=value.split("|");setSelectedOrderId(order||"");setSelectedOrderItemId(item||"");}}
+                options={(pendingOrderLines.length ? pendingOrderLines : orders.flatMap(order=>order.items.map(item=>({order,item}))))
+                  .map(({order,item})=>({value:order.id+"|"+item.id,label:order.order_number+" · "+item.sku+" · "+item.productName}))}/>
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-qa-text block mb-1">Factory Floor</label>
-                  <select
-                    value={selectedFloorId}
-                    onChange={(e) => setSelectedFloorId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold text-xs"
-                  >
-                    {floors.map((fl) => (
-                      <option key={fl.id} value={fl.id}>
-                        {fl.name} ({fl.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="font-semibold text-qa-text block mb-1">Department / Station</label>
-                  <select
-                    value={selectedDeptId}
-                    onChange={(e) => setSelectedDeptId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold text-xs"
-                  >
-                    <option value="">Standard Assembly Floor</option>
-                    {floors
-                      .find((f) => f.id === selectedFloorId)
-                      ?.departments?.map((dept) => (
-                        <option key={dept.id} value={dept.id}>
-                          {dept.name} ({dept.code})
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                <SearchSelect label="Factory floor" value={selectedFloorId}
+                  onChange={value=>{setSelectedFloorId(value);setSelectedDeptId("");}}
+                  options={floors.map(f=>({value:f.id,label:f.name+" ("+f.code+")"}))}/>
+                <SearchSelect label="Department" value={selectedDeptId} onChange={setSelectedDeptId}
+                  options={(floors.find(f=>f.id===selectedFloorId)?.departments||[]).map(d=>({value:d.id,label:d.name+" ("+d.code+")"}))}/>
               </div>
-
+              {createStage!=="inline"&&<label className="block text-sm font-semibold">Sample quantity
+                <input type="number" required min={1} max={10000} value={sampleQuantity} onChange={e=>setSampleQuantity(e.target.value)}
+                  className="mt-1 block w-full border bg-white px-3 py-2"/>
+              </label>}
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Inspector Notes (Optional)</label>
                 <textarea
@@ -894,7 +861,7 @@ export function InlineQCModule({
               </div>
 
               <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-blue-900 text-[11px] leading-relaxed">
-                <strong>First-5 Invariant Guarantee:</strong> The system automatically creates exactly 5 inspection pieces. All 5 pieces must be inspected and pass tolerances before the order item can advance to In Production.
+                {createStage==="inline" ? "Inline QC creates a First-5 inspection. Record the actual outcomes before submitting." : "Enter the approved sample quantity for this inspection."}
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">
@@ -934,6 +901,8 @@ export function InlineQCModule({
                     <span className="font-mono font-bold text-sm text-qa-accent">
                       {activeInspection.inspection_number}
                     </span>
+                    <a href={`/qc/inspection/${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Open checklist</a>
+                    <a href={`/qc/tests?inspectionId=${activeInspection.id}`} className="rounded bg-blue-600 px-2 py-1 text-xs font-semibold text-white">Record tests</a>
                     <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded font-mono">
                       Order: {activeInspection.order_number}
                     </span>
@@ -965,11 +934,16 @@ export function InlineQCModule({
             {/* 5-PIECE TABS */}
             <div className="bg-qa-bg px-4 py-2 border-b border-qa-border flex items-center justify-between overflow-x-auto">
               <div className="flex items-center gap-2">
-                {[1, 2, 3, 4, 5].map((pNum) => {
+                {activeInspection.inspected_quantity>20&&<label className="text-sm">Piece
+                  <input type="number" min={1} max={activeInspection.inspected_quantity} value={activePiece}
+                    onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=activeInspection.inspected_quantity)setActivePiece(n);}}
+                    className="ml-2 w-20 border bg-white px-2 py-1"/>
+                </label>}
+                {(activeInspection.inspected_quantity>20?[activePiece]:Array.from({length:activeInspection.inspected_quantity},(_,i)=>i+1)).map((pNum) => {
                   const pieceItems = localItems.filter((it) => it.piece_number === pNum);
                   const pieceDefects = localDefects.filter((df) => df.piece_number === pNum);
                   const hasFails = pieceItems.some((it) => it.result === "fail") || pieceDefects.length > 0;
-                  const allPass = pieceItems.length > 0 && pieceItems.every((it) => it.result === "pass") && pieceDefects.length === 0;
+                  const allPass = pieceItems.length > 0 && pieceItems.every((it) => (it.reviewed ?? !!it.verified_at) && it.result === "pass") && pieceDefects.length === 0;
 
                   return (
                     <button
@@ -1013,6 +987,11 @@ export function InlineQCModule({
                   </span>
                 </div>
 
+                <button type="button" className="border px-3 py-2 text-sm" onClick={()=>setLocalItems(items=>items.map(i=>
+                  i.piece_number===activePiece && (i.item_type!=="measurement" || i.measured_value!=null) ? {...i,reviewed:true} : i))}>
+                  Confirm displayed results for this piece
+                </button>
+                <p className="text-xs">Reviewed: {localItems.filter(i=>i.piece_number===activePiece&&(i.reviewed ?? !!i.verified_at)).length} / {localItems.filter(i=>i.piece_number===activePiece).length}</p>
                 <div className="space-y-3">
                   {localItems
                     .filter((it) => it.piece_number === activePiece)
@@ -1032,7 +1011,11 @@ export function InlineQCModule({
                           key={item.id}
                           className="p-3 bg-qa-bg rounded-lg border border-qa-border text-xs space-y-2"
                         >
-                          <div className="flex items-start justify-between gap-2">
+                          {item.result==="fail"&&<label className="block text-sm">Failure notes
+                      <input className="mt-1 w-full border bg-white px-2 py-2" value={item.remarks||""}
+                        onChange={e=>setLocalItems(items=>items.map(i=>i.id===item.id?{...i,remarks:e.target.value}:i))}/>
+                    </label>}
+                    <div className="flex items-start justify-between gap-2">
                             <div>
                               <span className="font-semibold text-qa-navy block">{item.item_name}</span>
                               <span className="text-[10px] text-qa-muted uppercase font-mono">
@@ -1046,7 +1029,7 @@ export function InlineQCModule({
                                 type="button"
                                 onClick={() => handleItemResultChange(item.id, "pass")}
                                 className={`px-2 py-1 rounded font-bold text-[10px] transition ${
-                                  item.result === "pass"
+                                  (item.reviewed ?? !!item.verified_at) && item.result === "pass"
                                     ? "bg-emerald-600 text-white shadow-sm"
                                     : "bg-slate-200 text-slate-700 hover:bg-slate-300"
                                 }`}
@@ -1298,7 +1281,7 @@ export function InlineQCModule({
                     <input
                       type="number"
                       min="0"
-                      max="5"
+                      max={activeInspection.inspected_quantity}
                       value={acceptedQty}
                       onChange={(e) => setAcceptedQty(parseInt(e.target.value) || 0)}
                       className="w-12 px-1.5 py-1 bg-white border border-qa-border rounded font-mono font-bold text-xs"
@@ -1309,7 +1292,7 @@ export function InlineQCModule({
                     <input
                       type="number"
                       min="0"
-                      max="5"
+                      max={activeInspection.inspected_quantity}
                       value={reworkQty}
                       onChange={(e) => setReworkQty(parseInt(e.target.value) || 0)}
                       className="w-12 px-1.5 py-1 bg-white border border-qa-border rounded font-mono font-bold text-xs"
@@ -1320,7 +1303,7 @@ export function InlineQCModule({
                     <input
                       type="number"
                       min="0"
-                      max="5"
+                      max={activeInspection.inspected_quantity}
                       value={rejectedQty}
                       onChange={(e) => setRejectedQty(parseInt(e.target.value) || 0)}
                       className="w-12 px-1.5 py-1 bg-white border border-qa-border rounded font-mono font-bold text-xs"
@@ -1329,15 +1312,15 @@ export function InlineQCModule({
                 </div>
 
                 {/* Invariant Status Badge */}
-                {acceptedQty + reworkQty + rejectedQty === 5 ? (
+                {acceptedQty + reworkQty + rejectedQty === activeInspection.inspected_quantity ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                     <Check className="w-3 h-3 text-emerald-600" />
-                    <span>Invariant Satisfied (Sum = 5)</span>
+                    <span>Total matches {activeInspection.inspected_quantity}</span>
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-red-100 text-red-800 border border-red-300 flex items-center gap-1">
                     <AlertOctagon className="w-3 h-3 text-red-600" />
-                    <span>Invariant Violated (Sum = {acceptedQty + reworkQty + rejectedQty} / 5)</span>
+                    <span>Recorded {acceptedQty + reworkQty + rejectedQty} / {activeInspection.inspected_quantity}</span>
                   </span>
                 )}
               </div>
@@ -1351,7 +1334,8 @@ export function InlineQCModule({
                 >
                   Close
                 </button>
-                {activeInspection.status === "draft" && (
+                {["draft", "in_progress"].includes(activeInspection.status) &&
+                  (hasPermission(user?.roleId || "", "qc:update_all") || hasPermission(user?.roleId || "", "qc:update_assigned")) && (
                   <>
                     <button
                       type="button"
@@ -1363,10 +1347,11 @@ export function InlineQCModule({
                     </button>
                     <button
                       type="button"
-                      disabled={savingProtocol || acceptedQty + reworkQty + rejectedQty !== 5}
+                      disabled={savingProtocol || acceptedQty + reworkQty + rejectedQty !== activeInspection.inspected_quantity ||
+                        localItems.some(i=>!(i.reviewed ?? !!i.verified_at) || (i.item_type==="measurement" && i.measured_value==null))}
                       onClick={() => handleSaveProtocol(true)}
                       className={`px-4 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 shadow transition ${
-                        acceptedQty + reworkQty + rejectedQty === 5
+                        acceptedQty + reworkQty + rejectedQty === activeInspection.inspected_quantity
                           ? "bg-qa-navy text-white hover:bg-qa-blue"
                           : "bg-slate-300 text-slate-500 cursor-not-allowed"
                       }`}
@@ -1398,7 +1383,10 @@ export function InlineQCModule({
                 <label className="font-semibold text-qa-text block mb-1">Defect Code</label>
                 <select
                   value={defectCode}
-                  onChange={(e) => setDefectCode(e.target.value)}
+                  onChange={(e) => {
+                    setDefectCode(e.target.value);
+                    setDefectCategory(defectTypes.find(d => d.code === e.target.value)?.category || "Surface Finish");
+                  }}
                   className="w-full px-2.5 py-1.5 bg-qa-bg border border-qa-border rounded font-mono font-semibold text-xs"
                 >
                   <option value="SURF-01">SURF-01: Tear-out / Grain Roughness</option>
@@ -1406,6 +1394,8 @@ export function InlineQCModule({
                   <option value="JOIN-01">JOIN-01: Tenon Gap / Fit Error</option>
                   <option value="FIN-01">FIN-01: Surface Scratch / Dent</option>
                   <option value="WARP-01">WARP-01: Board Cupping / Planarity</option>
+                  <optgroup label="General defect types">{defectTypes.map(d =>
+                    <option key={d.code} value={d.code}>{d.label}</option>)}</optgroup>
                 </select>
               </div>
 
@@ -1480,6 +1470,7 @@ export function InlineQCModule({
           isOpen={showCameraModal}
           onClose={() => setShowCameraModal(false)}
           inspectionId={activeInspection.id}
+          stage={activeInspection.stage==="raw_material"||activeInspection.stage==="component"||activeInspection.stage==="white_goods"?activeInspection.stage:"inline"}
           orderNumber={activeInspection.order_number}
           sku={activeInspection.sku}
           productName={activeInspection.product_name}

@@ -1,6 +1,6 @@
-import { createRealtimeClient, type LiveQuerySnapshot } from "@neon/realtime/client";
+import { createRealtimeClient } from "@neon/realtime/client";
 import { drizzleParsers } from "@neon/realtime-drizzle/client";
-import { realtime, liveMessagesQuery } from "../src/lib/realtime/server";
+import { getRealtimeClient, liveMessagesQuery } from "../src/lib/realtime/server";
 import { adminDb } from "../src/db";
 import { liveMessages, type LiveMessage } from "../src/db/schema";
 import ws from "ws";
@@ -18,12 +18,15 @@ async function runRealtimeTest() {
   if (!realtimeUrl) {
     throw new Error("NEON_REALTIME_URL is not set in environment.");
   }
+  const tenantId = process.env.REALTIME_TEST_TENANT_ID;
+  if (!tenantId) throw new Error("REALTIME_TEST_TENANT_ID is required.");
 
   const channel = "qc-live-feed";
 
   // Step 1: Define and seal the query on the server
   console.log("1. Server: Defining and sealing live query for channel:", channel);
-  const query = liveMessagesQuery(channel);
+  const query = liveMessagesQuery(channel, tenantId);
+  const realtime = getRealtimeClient();
   const sealedQuery = await realtime.seal({ query });
   console.log("Query sealed successfully on server (bearer token generated).");
 
@@ -51,7 +54,7 @@ async function runRealtimeTest() {
       reject(new Error("Timeout waiting for realtime subscriber update (15s)."));
     }, 15000);
 
-    subscription.onChange((snapshot: LiveQuerySnapshot<LiveMessage>) => {
+    subscription.onChange((snapshot) => {
       console.log(`[Realtime Subscriber] Snapshot update received! Status: ${snapshot.status}, Rows count: ${snapshot.data?.length ?? 0}`);
 
       if (!initialReceived) {
@@ -86,7 +89,7 @@ async function runRealtimeTest() {
   const [inserted] = await adminDb
     .insert(liveMessages)
     .values({
-      channel,
+      channel: `${tenantId}:${channel}`,
       content: testContent,
     })
     .returning();

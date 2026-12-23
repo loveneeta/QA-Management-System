@@ -4,15 +4,19 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const createClearanceSchema = z.object({
   inspectionId: z.string().uuid(),
   clearedQuantity: z.number().int().min(1),
-  packagingVerified: z.boolean().default(true),
-  labelingVerified: z.boolean().default(true),
-  customerRequirementsVerified: z.boolean().default(true),
+  packagingVerified: z.literal(true),
+  labelingVerified: z.literal(true),
+  customerRequirementsVerified: z.literal(true),
   notes: z.string().optional(),
 });
+class ClearanceRuleError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -142,33 +146,36 @@ export async function POST(req: NextRequest) {
            FROM qc_inspections qi
            JOIN production_orders po ON po.id = qi.order_id AND po.tenant_id = qi.tenant_id
            JOIN production_order_items poi ON poi.id = qi.order_item_id AND poi.tenant_id = qi.tenant_id
-           WHERE qi.id = $1 AND qi.tenant_id = $2`,
+           WHERE qi.id = $1 AND qi.tenant_id = $2 FOR UPDATE OF qi`,
           [inspectionId, session.user.tenantId]
         );
 
         if (inspRes.rows.length === 0) {
-          throw new Error("Final QC inspection not found in this company.");
+          throw new ClearanceRuleError("Final QC inspection not found in this company.", 404);
         }
         const insp = inspRes.rows[0];
 
         // Strict PRD 8.4 gate: Inspection must be Final QC and approved
         if (insp.stage !== "final") {
-          throw new Error(`Dispatch clearance requires a Final QC inspection (stage is ${insp.stage}).`);
+          throw new ClearanceRuleError(`Dispatch clearance requires a Final QC inspection (stage is ${insp.stage}).`, 400);
         }
         if (insp.status !== "approved") {
-          throw new Error(`Dispatch clearance requires an approved Final QC inspection (status is ${insp.status}).`);
+          throw new ClearanceRuleError(`Dispatch clearance requires an approved Final QC inspection (status is ${insp.status}).`, 400);
         }
         if (clearedQuantity > insp.accepted_quantity) {
-          throw new Error(`Cleared quantity (${clearedQuantity}) cannot exceed Final QC accepted quantity (${insp.accepted_quantity}).`);
+          throw new ClearanceRuleError(`Cleared quantity (${clearedQuantity}) cannot exceed Final QC accepted quantity (${insp.accepted_quantity}).`, 400);
         }
 
         // 2. Generate Clearance Sequence
+        await client.query("SELECT 1 FROM qc_dispatch_clearances WHERE tenant_id=$1 AND inspection_id=$2", [session.user.tenantId,inspectionId])
+          .then(r=>{if(r.rowCount) throw new ClearanceRuleError("A clearance already exists for this inspection.", 409);});
+        await lockNumberSequence(client, session.user.tenantId!, "clearances");
         const year = new Date().getFullYear();
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
+          `SELECT COALESCE(MAX(substring(clearance_number from '([0-9]+)$')::bigint),0)::text as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
           [session.user.tenantId, `DSP-${year}-%`]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const clearanceNumber = `DSP-${year}-${seq}`;
 
         // 3. Insert clearance record
@@ -246,6 +253,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, clearance }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof ClearanceRuleError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("POST /api/dispatch/clearances error:", error);
     return NextResponse.json({ error: error.message || "Failed to create dispatch clearance" }, { status: 500 });
   }

@@ -92,7 +92,13 @@ export async function POST(req: NextRequest) {
       );
       return res.rows[0];
     }
-  );
+  ).catch((error: { code?: string; constraint?: string }) => {
+    if (error.code === "23505" && error.constraint === "uq_customers_tenant_code") return null;
+    throw error;
+  });
+  if (!newCustomer) {
+    return NextResponse.json({ error: "A customer with this code already exists." }, { status: 409 });
+  }
 
   await recordAuditEvent({
     tenantId: session.user.tenantId,

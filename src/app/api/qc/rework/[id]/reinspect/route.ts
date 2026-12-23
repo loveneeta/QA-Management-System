@@ -4,6 +4,7 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const reinspectSchema = z.object({
   notes: z.string().optional(),
@@ -50,7 +51,7 @@ export async function POST(
           SELECT ro.*, qi.stage, qi.drawing_id, qi.floor_id
           FROM rework_orders ro
           JOIN qc_inspections qi ON qi.id = ro.original_inspection_id AND qi.tenant_id = ro.tenant_id
-          WHERE ro.id = $1 AND ro.tenant_id = $2
+          WHERE ro.id = $1 AND ro.tenant_id = $2 FOR UPDATE OF ro
           `,
           [id, session.user.tenantId]
         );
@@ -60,15 +61,23 @@ export async function POST(
         }
 
         const ro = roRes.rows[0];
+        const prior=ro.reinspection_id ? await client.query(
+          "SELECT status FROM qc_inspections WHERE tenant_id=$1 AND id=$2",[session.user.tenantId,ro.reinspection_id]
+        ) : null;
+        if (!["completed","awaiting_reinspection"].includes(ro.rework_status) ||
+            ro.reinspection_id && !["rework_required","rejected"].includes(prior?.rows[0]?.status)) {
+          throw new Error("Complete rework and ensure no reinspection already exists.");
+        }
 
         // 2. Generate new linked reinspection number
         const year = new Date().getFullYear();
+        await lockNumberSequence(client, session.user.tenantId!, "inspections");
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM qc_inspections WHERE tenant_id = $1`,
+          `SELECT COALESCE(MAX(substring(inspection_number from '([0-9]+)$')::bigint),0)::text as count FROM qc_inspections WHERE tenant_id = $1`,
           [session.user.tenantId]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
-        const reinspectionNumber = `INSP-${year}-${seq}-RE`;
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
+        const reinspectionNumber = `QC-RE-${year}-${seq}`;
 
         // 3. Create linked reinspection
         const inspRes = await client.query(
@@ -108,6 +117,17 @@ export async function POST(
         );
 
         const newInspection = inspRes.rows[0];
+        await client.query(
+          `INSERT INTO qc_inspection_items
+             (tenant_id,inspection_id,piece_number,item_name,item_type,result,nominal_value,tolerance_mm,unit)
+           SELECT $1,$2,piece,source.item_name,source.item_type,'na',source.nominal_value,source.tolerance_mm,source.unit
+           FROM (SELECT DISTINCT ON (item_name) item_name,item_type,nominal_value,tolerance_mm,unit
+             FROM qc_inspection_items WHERE tenant_id=$1 AND inspection_id=$3
+               AND ($5::int IS NULL OR piece_number=$5)
+             ORDER BY item_name,piece_number) source
+           CROSS JOIN generate_series(1,$4::int) AS piece`,
+          [session.user.tenantId,newInspection.id,ro.original_inspection_id,ro.affected_quantity||1,ro.piece_number]
+        );
 
         // 4. Update rework order status and link reinspection
         await client.query(

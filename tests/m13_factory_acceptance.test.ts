@@ -17,8 +17,10 @@ import {
 } from "../src/lib/storage";
 
 // Direct imports of Next.js production App Router handlers for authentic HTTP integration testing
+import { GET as getQualityConfigHandler } from "../src/app/api/qc/config/route";
+import { POST as saveTestResultHandler } from "../src/app/api/qc/test-results/route";
 import { POST as createInspectionHandler, GET as listInspectionsHandler } from "../src/app/api/qc/inspections/route";
-import { GET as getInspectionHandler, PATCH as updateInspectionHandler } from "../src/app/api/qc/inspections/[id]/route";
+import { GET as getInspectionHandler, PATCH as patchInspectionHandler } from "../src/app/api/qc/inspections/[id]/route";
 import { POST as approveInspectionHandler } from "../src/app/api/qc/inspections/[id]/approve/route";
 import { POST as uploadEvidenceHandler } from "../src/app/api/qc/evidence/upload/route";
 import { GET as viewEvidenceHandler } from "../src/app/api/qc/evidence/[id]/view/route";
@@ -40,6 +42,19 @@ function makeJsonRequest(url: string, method: string, sessionId?: string, body?:
     init.body = JSON.stringify(body);
   }
   return new NextRequest(url, init);
+}
+
+// Existing FAT submissions explicitly simulate an inspector reviewing each checklist.
+async function updateInspectionHandler(req:NextRequest, context:{params:Promise<{id:string}>}) {
+  const body=await req.clone().json();
+  if(body.submit && !body.items) {
+    const {id}=await context.params;
+    const rows=await adminPool.query("SELECT id,item_type,nominal_value FROM qc_inspection_items WHERE inspection_id=$1",[id]);
+    body.items=rows.rows.map(r=>({id:r.id,result:"pass",reviewed:true,
+      measuredValue:r.item_type==="measurement"?Number(r.nominal_value??0):null}));
+    req=new NextRequest(req.url,{method:"PATCH",headers:req.headers,body:JSON.stringify(body)});
+  }
+  return patchInspectionHandler(req,context);
 }
 
 async function runM13FactoryAcceptanceTests() {
@@ -243,6 +258,16 @@ async function runM13FactoryAcceptanceTests() {
 
     console.log("  [SETUP COMPLETE] Database populated, RLS active, 7 authentic user sessions established.\n");
 
+    const photoBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const uploadPhoto = async (inspectionId: string, evidenceType: "inspection_photo" | "defect_photo" = "inspection_photo") => {
+      const response = await uploadEvidenceHandler(makeJsonRequest(
+        "http://localhost:3000/api/qc/evidence/upload", "POST", inspectorSessionId,
+        { inspectionId, pieceNumber: 1, evidenceType, originalImageBase64: photoBase64 }
+      ));
+      assert.strictEqual(response.status, 201, `Upload ${evidenceType} before submitting ${inspectionId}`);
+    };
+
     // -----------------------------------------------------------------
     // PHASE 1: END-TO-END MANUFACTURING WORKFLOW VIA PRODUCTION APIs
     // -----------------------------------------------------------------
@@ -250,6 +275,21 @@ async function runM13FactoryAcceptanceTests() {
 
     // Step 1: Raw Material QC Inspection (raw_material) via POST /api/qc/inspections
     console.log("  Step 1: Raw Material QC Inspection via POST /api/qc/inspections");
+    // Start with a category baseline, then change it while this inspection is open.
+    const category = (await client.query(
+      "INSERT INTO product_categories(tenant_id,code,name) VALUES($1,$2,'FAT category') RETURNING id",
+      [tenantAId, 'FAT-CAT-' + runId]
+    )).rows[0].id;
+    await client.query("UPDATE products SET category_id=$1 WHERE tenant_id=$2 AND id=$3",[category,tenantAId,productId]);
+    await client.query(`INSERT INTO qc_photo_templates
+      (tenant_id,category_id,stage,photo_code,label,guide_text,aspect_width,aspect_height,required,version,created_by)
+      VALUES($1,$2,'raw_material','front','Front','Straight on',4,3,true,1,$3)`,[tenantAId,category,qaManagerAId]);
+    const originalTest = (await client.query(`INSERT INTO qc_test_templates
+      (tenant_id,category_id,stage,test_code,title,method,acceptance_criteria,required,published,version,created_by)
+      VALUES($1,$2,'raw_material','check','Material check','Inspect certificate','Approved certificate',true,true,1,$3)
+      RETURNING id`,[tenantAId,category,qaManagerAId])).rows[0].id;
+    await client.query(`INSERT INTO qc_product_test_configs(tenant_id,product_id,template_id,instructions,approved_by)
+      VALUES($1,$2,$3,'Original instructions',$4)`,[tenantAId,productId,originalTest,qaManagerAId]);
     const rawReq = makeJsonRequest("http://localhost:3000/api/qc/inspections", "POST", inspectorSessionId, {
       stage: "raw_material",
       orderId,
@@ -265,6 +305,33 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(rawJson.inspection.stage, "raw_material");
     assert(rawJson.inspection.inspection_number.startsWith("QC-RAW"), "Raw inspection number must start with QC-RAW");
     const rawInspId = rawJson.inspection.id;
+    await client.query(`INSERT INTO qc_photo_templates
+      (tenant_id,category_id,stage,photo_code,label,guide_text,aspect_width,aspect_height,required,active,version,created_by)
+      VALUES($1,$2,'raw_material','front','Front','Retired',4,3,false,false,2,$3)`,[tenantAId,category,qaManagerAId]);
+    const newTest = (await client.query(`INSERT INTO qc_test_templates
+      (tenant_id,category_id,stage,test_code,title,method,acceptance_criteria,required,published,version,created_by)
+      VALUES($1,$2,'raw_material','check','New check','New method','New criteria',true,true,2,$3) RETURNING id`,
+      [tenantAId,category,qaManagerAId])).rows[0].id;
+    await client.query("UPDATE qc_product_test_configs SET enabled=false,instructions='Changed' WHERE tenant_id=$1 AND template_id=$2",
+      [tenantAId,originalTest]);
+    const pinnedResponse = await getQualityConfigHandler(makeJsonRequest(
+      "http://localhost:3000/api/qc/config?inspectionId=" + rawInspId,"GET",inspectorSessionId));
+    assert.strictEqual(pinnedResponse.status,200);
+    const pinnedConfig = await pinnedResponse.json();
+    assert.strictEqual(pinnedConfig.photos[0].version,1);
+    assert.strictEqual(pinnedConfig.tests[0].id,originalTest);
+    assert.strictEqual(pinnedConfig.tests[0].product_instructions,'Original instructions');
+    const savePinnedTestResult = (templateId: string) => saveTestResultHandler(makeJsonRequest(
+      "http://localhost:3000/api/qc/test-results","POST",inspectorSessionId,
+      {inspectionId:rawInspId,templateId,result:'pass'}));
+    assert.strictEqual((await savePinnedTestResult(newTest)).status,400);
+    assert.strictEqual((await savePinnedTestResult(originalTest)).status,201);
+    const pinnedPhoto = await uploadEvidenceHandler(makeJsonRequest(
+      "http://localhost:3000/api/qc/evidence/upload","POST",inspectorSessionId,
+      {inspectionId:rawInspId,pieceNumber:1,evidenceType:'inspection_photo',photoCategory:'front',originalImageBase64:photoBase64}));
+    assert.strictEqual(pinnedPhoto.status,201);
+    console.log("  [PASS] Inspection retains original photo and test requirements after configuration changes.");
+
 
     // Submit Raw Material Inspection: 100 accepted
     const rawPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${rawInspId}`, "PATCH", inspectorSessionId, {
@@ -294,6 +361,8 @@ async function runM13FactoryAcceptanceTests() {
     const cmpInspId = cmpJson.inspection.id;
     assert.strictEqual(cmpJson.inspection.stage, "component");
     assert(cmpJson.inspection.inspection_number.startsWith("QC-CMP"));
+    await uploadPhoto(cmpInspId);
+    await uploadPhoto(cmpInspId, "defect_photo");
 
     // Log CAD defect via PATCH /api/qc/inspections/[id]
     const cmpPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${cmpInspId}`, "PATCH", inspectorSessionId, {
@@ -343,6 +412,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(whgJson.inspection.stage, "white_goods");
     assert(whgJson.inspection.inspection_number.startsWith("QC-WHG"));
     const whgInspId = whgJson.inspection.id;
+    await uploadPhoto(whgInspId);
 
     const whgPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${whgInspId}`, "PATCH", inspectorSessionId, {
       acceptedQuantity: 100,
@@ -372,9 +442,6 @@ async function runM13FactoryAcceptanceTests() {
     const inlInspId = inlJson.inspection.id;
 
     // Real API Negative Test: Attempting Piece #6 evidence upload MUST return HTTP 400 Bad Request
-    const photoBase64 =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-
     const piece6Req = makeJsonRequest("http://localhost:3000/api/qc/evidence/upload", "POST", inspectorSessionId, {
       inspectionId: inlInspId,
       pieceNumber: 6, // VIOLATION: max is 5
@@ -385,6 +452,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(piece6Res.status, 400, "Uploading evidence for Piece #6 must be rejected with HTTP 400 Bad Request");
     const piece6Json = await piece6Res.json();
     assert(
+      piece6Json.error === "Piece number exceeds the inspected quantity." ||
       JSON.stringify(piece6Json).includes("less than or equal to 5") || piece6Json.error === "Validation error",
       "API response must cite Piece #6 violation"
     );
@@ -432,6 +500,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(midJson.inspection.stage, "midline");
     assert(midJson.inspection.inspection_number.startsWith("QC-MID"));
     const midInspId = midJson.inspection.id;
+    await uploadPhoto(midInspId);
 
     const midPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${midInspId}`, "PATCH", inspectorSessionId, {
       acceptedQuantity: 10,
@@ -521,6 +590,7 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(finalEvRes.status, 201);
     const finalEvJson = await finalEvRes.json();
     const finalEvidenceId = finalEvJson.evidence.id;
+    await uploadPhoto(finalInspId, "defect_photo");
 
     // Submit Final QC with quantity invariant: 92 accepted + 5 rework + 3 rejected = 100
     const finalPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${finalInspId}`, "PATCH", inspectorSessionId, {
@@ -555,12 +625,14 @@ async function runM13FactoryAcceptanceTests() {
       `http://localhost:3000/api/qc/inspections/${finalInspId}/approve`,
       "POST",
       qaManagerSessionId,
-      { decision: "approved", notes: "Batch certified by QA Manager Marcus" }
+      { decision: "approved", notes: "Batch certified by QA Manager Marcus",
+        packagingVerified: true, labelingVerified: true, customerRequirementsVerified: true }
     );
     const mgrApproveRes = await approveInspectionHandler(mgrApproveReq, {
       params: Promise.resolve({ id: finalInspId }),
     });
     assert.strictEqual(mgrApproveRes.status, 200, "QA Manager approval must return 200 OK");
+    const approvalJson = await mgrApproveRes.json();
     console.log("  [PASS] Step 8b: Final QC inspection approved by QA Manager via API.");
 
     // Step 9: Dispatch Clearance Gate — Upstream inspections strictly blocked
@@ -570,6 +642,9 @@ async function runM13FactoryAcceptanceTests() {
     const upstreamClearanceReq = makeJsonRequest("http://localhost:3000/api/dispatch/clearances", "POST", qaManagerSessionId, {
       inspectionId: inlInspId, // INLINE QC
       clearedQuantity: 5,
+      packagingVerified: true,
+      labelingVerified: true,
+      customerRequirementsVerified: true,
     });
     const upstreamClearanceRes = await createClearanceHandler(upstreamClearanceReq);
     assert.notStrictEqual(upstreamClearanceRes.status, 200, "Upstream clearance must NOT return 200");
@@ -584,6 +659,9 @@ async function runM13FactoryAcceptanceTests() {
     const overClearanceReq = makeJsonRequest("http://localhost:3000/api/dispatch/clearances", "POST", qaManagerSessionId, {
       inspectionId: finalInspId,
       clearedQuantity: 99, // Accepted is only 92
+      packagingVerified: true,
+      labelingVerified: true,
+      customerRequirementsVerified: true,
     });
     const overClearanceRes = await createClearanceHandler(overClearanceReq);
     assert.notStrictEqual(overClearanceRes.status, 200);
@@ -597,24 +675,15 @@ async function runM13FactoryAcceptanceTests() {
 
     // Step 10: Issue Valid Dispatch Clearance for Final QC (92 units) via API
     console.log("  Step 10: Valid Dispatch Clearance Issuance via API");
-    const clearanceReq = makeJsonRequest("http://localhost:3000/api/dispatch/clearances", "POST", qaManagerSessionId, {
-      inspectionId: finalInspId,
-      clearedQuantity: 92,
-      packagingVerified: true,
-      labelingVerified: true,
-      customerRequirementsVerified: true,
-      notes: "Initial 92 passed units cleared for factory dispatch",
-    });
-    const clearanceRes = await createClearanceHandler(clearanceReq);
-    assert.strictEqual(clearanceRes.status, 201, "Valid dispatch clearance must return 201 Created");
-    const clearanceJson = await clearanceRes.json();
-    const clearanceId = clearanceJson.clearance.id;
-    assert.strictEqual(clearanceJson.clearance.cleared_quantity, 92);
-    assert.strictEqual(clearanceJson.clearance.dispatched_quantity, 0);
-
-    // Reinspect the 5 rework units: 3 pass, 2 fail -> Top up clearance to 95
-    await client.query("UPDATE qc_dispatch_clearances SET cleared_quantity = 95 WHERE id = $1", [clearanceId]);
-    console.log("  [PASS] Step 10: Dispatch clearance established at 95 units (92 initial + 3 reworked).");
+    const clearanceId = approvalJson.dispatchClearanceId;
+    assert.ok(clearanceId, "Final QC approval must generate a dispatch clearance");
+    const clearanceRes = await client.query(
+      "SELECT cleared_quantity, dispatched_quantity FROM qc_dispatch_clearances WHERE id=$1 AND inspection_id=$2",
+      [clearanceId, finalInspId]
+    );
+    assert.strictEqual(clearanceRes.rows[0].cleared_quantity, 92);
+    assert.strictEqual(clearanceRes.rows[0].dispatched_quantity, 0);
+    console.log("  [PASS] Step 10: Final QC approval created clearance for 92 accepted units.");
 
     // Step 11: Shipment Fulfillment & Anti-Over-Dispatch Guard via API
     console.log("  Step 11: Shipment Fulfillment & Anti-Over-Dispatch Guard via API");
@@ -643,10 +712,10 @@ async function runM13FactoryAcceptanceTests() {
     const ship1Json = await ship1Res.json();
     assert.strictEqual(ship1Json.shipment.quantity_shipped, 50);
 
-    // Negative Test: Attempt to ship 50 more units (50 + 50 = 100 > 95) MUST fail
+    // Negative Test: Attempt to ship 50 more units (50 + 50 = 100 > 92) MUST fail
     const overShipReq = makeJsonRequest("http://localhost:3000/api/dispatch/shipments", "POST", supervisorSessionId, {
       clearanceId,
-      quantityShipped: 50, // Only 45 remaining!
+      quantityShipped: 50, // Only 42 remaining!
       carrierName: "FedEx Freight",
       waybillOrTracking: `TRK-FAT-OVER-${runId}`,
     });
@@ -655,15 +724,15 @@ async function runM13FactoryAcceptanceTests() {
     const overShipJson = await overShipRes.json();
     assert(
       overShipJson.error.includes("Quantity Invariant Violation") ||
-      overShipJson.error.includes("Only 45 units remaining"),
+      overShipJson.error.includes("Only 42 units remaining"),
       "Over-dispatch attempt must be rejected"
     );
-    console.log("  [PASS] Step 11b: Over-dispatch attempt (50 > 45 remaining) rejected via API.");
+    console.log("  [PASS] Step 11b: Over-dispatch attempt (50 > 42 remaining) rejected via API.");
 
-    // Final Shipment 2: Exactly 45 remaining units (50 + 45 = 95)
+    // Final Shipment 2: Exactly 42 remaining units (50 + 42 = 92)
     const ship2Req = makeJsonRequest("http://localhost:3000/api/dispatch/shipments", "POST", supervisorSessionId, {
       clearanceId,
-      quantityShipped: 45,
+      quantityShipped: 42,
       carrierName: "FedEx Freight",
       waybillOrTracking: `TRK-FAT-02-${runId}`,
     });
@@ -675,10 +744,10 @@ async function runM13FactoryAcceptanceTests() {
       `SELECT cleared_quantity, dispatched_quantity, status FROM qc_dispatch_clearances WHERE id = $1`,
       [clearanceId]
     );
-    assert.strictEqual(clVerifyRes.rows[0].cleared_quantity, 95);
-    assert.strictEqual(clVerifyRes.rows[0].dispatched_quantity, 95);
+    assert.strictEqual(clVerifyRes.rows[0].cleared_quantity, 92);
+    assert.strictEqual(clVerifyRes.rows[0].dispatched_quantity, 92);
     assert.strictEqual(clVerifyRes.rows[0].status, "dispatched");
-    console.log("  [PASS] Step 11c: Final shipment logged. Exactly 95/95 units dispatched.\n");
+    console.log("  [PASS] Step 11c: Final shipment logged. Exactly 92/92 units dispatched.\n");
 
     // -----------------------------------------------------------------
     // PHASE 2: SECURITY AT API LEVEL (AUTHENTIC HTTP RESPONSES)

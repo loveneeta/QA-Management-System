@@ -6,6 +6,9 @@ import fs from "fs";
 import path from "path";
 import * as argon2 from "@node-rs/argon2";
 
+// BUG-010 FIX: Correct role name PLATFORM_SUPER_ADMIN and cache Argon2 probe (avoid per-GET CPU DoS)
+let cachedArgonProbe: { valid: boolean; checkedAt: number } | null = null;
+
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
@@ -17,9 +20,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Only COMPANY_ADMIN or SUPER_ADMIN or QA_MANAGER can review launch security status
-  const allowedRoles = ["COMPANY_ADMIN", "SUPER_ADMIN", "QA_MANAGER"];
-  if (!allowedRoles.includes(session.user.roleId)) {
+  const allowedRoles = ["COMPANY_ADMIN", "PLATFORM_SUPER_ADMIN", "QA_MANAGER"];
+  if (!allowedRoles.includes(session.user.roleId) && !session.user.isSuperAdmin) {
     return NextResponse.json({ error: "Forbidden: insufficient permissions for security dashboard" }, { status: 403 });
   }
 
@@ -66,30 +68,38 @@ export async function GET(req: NextRequest) {
     console.error("Error querying security status:", err);
   }
 
-  // Live test of Argon2id cryptography
+  // Cached Argon2id check (re-evaluated at most every 10 minutes to prevent CPU DoS)
   let argon2Valid = false;
-  try {
-    const probe = await argon2.hash("probe_security_check", {
-      memoryCost: 19456,
-      timeCost: 2,
-      parallelism: 1,
-    });
-    argon2Valid = await argon2.verify(probe, "probe_security_check");
-  } catch (argonErr) {
-    argon2Valid = false;
+  if (cachedArgonProbe && Date.now() - cachedArgonProbe.checkedAt < 10 * 60 * 1000) {
+    argon2Valid = cachedArgonProbe.valid;
+  } else {
+    try {
+      const probe = await argon2.hash("probe_security_check", {
+        memoryCost: 19456,
+        timeCost: 2,
+        parallelism: 1,
+      });
+      argon2Valid = await argon2.verify(probe, "probe_security_check");
+    } catch {
+      argon2Valid = false;
+    }
+    cachedArgonProbe = { valid: argon2Valid, checkedAt: Date.now() };
   }
 
-  // Live check of Evidence storage directory and database records
+  // Check actual configured local/private storage root (BUG-010 FIX)
   let evidenceValid = false;
   let evidenceDetail = "Evidence storage directory not found or unverified";
   try {
-    const storagePath = path.join(process.cwd(), "storage", "evidence");
-    const dirExists = fs.existsSync(storagePath);
+    const storageRoot = process.env.STORAGE_LOCAL_PATH
+      ? path.resolve(process.cwd(), process.env.STORAGE_LOCAL_PATH)
+      : path.join(process.cwd(), "storage");
+    const fallbackRoot = path.join(process.cwd(), "storage");
+    const dirExists = fs.existsSync(storageRoot) || fs.existsSync(fallbackRoot);
     const evCountRes = await adminPool.query("SELECT COUNT(*)::int as count FROM qc_evidence;");
     const totalEvidence = evCountRes.rows[0].count;
     if (dirExists) {
       evidenceValid = true;
-      evidenceDetail = `Secure evidence storage active. ${totalEvidence} tamper-evident watermarked records verified.`;
+      evidenceDetail = `Secure evidence storage active. ${totalEvidence} tamper-evident watermarked records recorded.`;
     }
   } catch (evErr: any) {
     evidenceDetail = `Evidence storage error: ${evErr.message}`;

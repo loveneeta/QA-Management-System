@@ -36,12 +36,12 @@ export async function GET(req: NextRequest) {
                 COUNT(DISTINCT ufa.user_id)::int AS assigned_user_count,
                 COALESCE(
                   jsonb_agg(
-                    DISTINCT jsonb_build_object('id', fd.id, 'name', fd.name, 'code', fd.code)
+                    DISTINCT jsonb_build_object('id', fd.id, 'name', fd.name, 'code', fd.code, 'description', fd.description)
                   ) FILTER (WHERE fd.id IS NOT NULL), '[]'::jsonb
                 ) AS departments
          FROM factory_floors ff
-         LEFT JOIN factory_departments fd ON fd.floor_id = ff.id
-         LEFT JOIN user_floor_assignments ufa ON ufa.floor_id = ff.id
+         LEFT JOIN factory_departments fd ON fd.floor_id = ff.id AND fd.tenant_id=ff.tenant_id
+         LEFT JOIN user_floor_assignments ufa ON ufa.floor_id = ff.id AND ufa.tenant_id=ff.tenant_id
          WHERE ff.tenant_id = $1
          GROUP BY ff.id, ff.name, ff.code, ff.description, ff.status, ff.created_at
          ORDER BY ff.created_at DESC`,
@@ -100,8 +100,11 @@ export async function POST(req: NextRequest) {
       );
       return res.rows[0];
     }
-  );
-
+  ).catch((error: {code?:string}) => {
+    if (error.code === "23505") return null;
+    throw error;
+  });
+  if (!newFloor) return NextResponse.json({error:"A floor with this code already exists."}, {status:409});
   await recordAuditEvent({
     tenantId: session.user.tenantId,
     userId: session.user.userId,

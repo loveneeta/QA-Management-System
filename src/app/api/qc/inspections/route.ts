@@ -3,7 +3,10 @@ import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
+import { assignedInspectionScope } from "@/lib/auth/inspection-scope";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
+import { loadQualityRequirements } from "@/lib/qc/requirements";
 
 const createInspectionSchema = z.object({
   stage: z.enum(["raw_material", "component", "white_goods", "inline", "midline", "final"]).default("inline"),
@@ -14,11 +17,12 @@ const createInspectionSchema = z.object({
   samplingRuleType: z.enum(["fixed_quantity", "percentage", "batch", "milestone", "manual"]).optional(),
   samplingRuleId: z.string().uuid().optional(),
   samplingReason: z.string().optional(),
-  inspectedQuantity: z.number().int().min(1).optional(),
+  inspectedQuantity: z.number().int().min(1).max(10000).optional(),
   productionProgressPct: z.number().int().min(0).max(100).optional(),
   polishingSequenceId: z.string().uuid().optional(),
   notes: z.string().optional(),
 });
+class InspectionInputError extends Error {}
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -29,6 +33,11 @@ export async function GET(req: NextRequest) {
   const session = await getSession(sessionId);
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
+  }
+  const canReadAll = session.user.isSuperAdmin || hasPermission(session.user.roleId, "qc:read_all") ||
+    hasPermission(session.user.roleId, "reports:view_all") || hasPermission(session.user.roleId, "reports:read_all");
+  if (!canReadAll && !hasPermission(session.user.roleId, "qc:read_assigned")) {
+    return NextResponse.json({ error: "Your role cannot view inspections." }, { status: 403 });
   }
 
   const { searchParams } = new URL(req.url);
@@ -69,6 +78,10 @@ export async function GET(req: NextRequest) {
         WHERE qi.tenant_id = $1
       `;
       const params: unknown[] = [session.user.tenantId];
+      if (!canReadAll) {
+        params.push(session.user.userId);
+        query += ` AND ${assignedInspectionScope(session.user.roleId, params.length)}`;
+      }
 
       if (stage && stage !== "ALL") {
         params.push(stage);
@@ -195,94 +208,49 @@ export async function POST(req: NextRequest) {
         );
         const drawingId = dwgRes.rows[0]?.id || null;
 
-        // 3. Determine Inspected Quantity and Sampling Rule based on Stage
-        let effectiveQty = 5;
-        let ruleType = inputRuleType || (stage === "inline" ? "fixed_quantity" : "percentage");
-
+        // Resolve the sample from the selected rule or the quantity explicitly entered.
+        let effectiveQty: number;
+        let ruleType = inputRuleType || "fixed_quantity";
         if (stage === "inline") {
-          effectiveQty = 5; // Strict First-5 Rule
-        } else if (stage === "raw_material" || stage === "component" || stage === "white_goods") {
-          // Upstream Manufacturing QC (Raw Material, Component & White Goods)
-          if (inputQty) {
-            effectiveQty = inputQty;
-          } else if (samplingRuleId) {
-            const ruleRes = await client.query(
-              `SELECT * FROM qc_sampling_rules WHERE id = $1 AND tenant_id = $2`,
-              [samplingRuleId, session.user.tenantId]
-            );
-            if (ruleRes.rows.length > 0) {
-              const rule = ruleRes.rows[0];
-              ruleType = rule.rule_type;
-              if (rule.rule_type === "fixed_quantity" && rule.fixed_quantity) {
-                effectiveQty = rule.fixed_quantity;
-              } else if (rule.rule_type === "percentage" && rule.percentage) {
-                effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * Number(rule.percentage)) / 100));
-              } else if (rule.rule_type === "batch" && rule.batch_sample_size) {
-                effectiveQty = rule.batch_sample_size;
-              }
-            }
-          } else {
-            effectiveQty = inputQty || 5;
+          effectiveQty = 5;
+          ruleType = "fixed_quantity";
+        } else if (samplingRuleId) {
+          const rules = await client.query(
+            "SELECT * FROM qc_sampling_rules WHERE id=$1 AND tenant_id=$2 AND stage=$3",
+            [samplingRuleId, session.user.tenantId, stage]
+          );
+          if (!rules.rowCount) throw new InspectionInputError("Select a sampling rule for this stage.");
+          const rule = rules.rows[0];
+          ruleType = rule.rule_type;
+          if (ruleType === "fixed_quantity") effectiveQty = Number(rule.fixed_quantity);
+          else if (ruleType === "percentage") effectiveQty = Math.ceil(itemData.ordered_quantity * Number(rule.percentage) / 100);
+          else if (ruleType === "batch") effectiveQty = Number(rule.batch_sample_size);
+          else if (ruleType === "milestone") effectiveQty = Math.ceil(itemData.ordered_quantity * Number(rule.milestone_percentage) / 100);
+          else {
+            if (!samplingReason?.trim()) throw new InspectionInputError("Provide a reason for manual sampling.");
+            effectiveQty = inputQty || 0;
           }
-        } else if (stage === "midline") {
-          // Midline Configurable Sampling (PRD 7.3)
-          if (samplingRuleId) {
-            const ruleRes = await client.query(
-              `SELECT * FROM qc_sampling_rules WHERE id = $1 AND tenant_id = $2`,
-              [samplingRuleId, session.user.tenantId]
-            );
-            if (ruleRes.rows.length > 0) {
-              const rule = ruleRes.rows[0];
-              ruleType = rule.rule_type;
-              if (rule.rule_type === "fixed_quantity" && rule.fixed_quantity) {
-                effectiveQty = rule.fixed_quantity;
-              } else if (rule.rule_type === "percentage" && rule.percentage) {
-                effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * Number(rule.percentage)) / 100));
-              } else if (rule.rule_type === "batch" && rule.batch_sample_size) {
-                effectiveQty = rule.batch_sample_size;
-              } else if (rule.rule_type === "milestone") {
-                effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * (rule.milestone_percentage || 25)) / 100));
-              }
-            }
-          } else if (inputRuleType === "percentage") {
-            const pct = 10; // default 10%
-            effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * pct) / 100));
-          } else if (inputQty) {
-            effectiveQty = inputQty;
-          } else {
-            effectiveQty = 10; // default midline sample
-          }
-        } else if (stage === "final") {
-          // Final QC (PRD 8.2 & 8.3)
-          if (inputQty) {
-            effectiveQty = inputQty;
-          } else if (samplingRuleId) {
-            const ruleRes = await client.query(
-              `SELECT * FROM qc_sampling_rules WHERE id = $1 AND tenant_id = $2`,
-              [samplingRuleId, session.user.tenantId]
-            );
-            if (ruleRes.rows.length > 0) {
-              const rule = ruleRes.rows[0];
-              ruleType = rule.rule_type;
-              if (rule.rule_type === "fixed_quantity" && rule.fixed_quantity) {
-                effectiveQty = rule.fixed_quantity;
-              } else if (rule.rule_type === "percentage" && rule.percentage) {
-                effectiveQty = Math.max(1, Math.ceil((itemData.ordered_quantity * Number(rule.percentage)) / 100));
-              } else if (rule.rule_type === "batch" && rule.batch_sample_size) {
-                effectiveQty = rule.batch_sample_size;
-              }
-            }
-          } else {
-            effectiveQty = itemData.ordered_quantity || 10;
-          }
+        } else {
+          if (ruleType === "manual" && !samplingReason?.trim()) throw new InspectionInputError("Provide a reason for manual sampling.");
+          effectiveQty = inputQty || 0;
         }
 
+        if (!Number.isInteger(effectiveQty) || effectiveQty < 1 || effectiveQty > 10000 || effectiveQty > itemData.ordered_quantity) {
+          throw new InspectionInputError("Sample quantity must be between 1 and the ordered quantity, up to 10000.");
+        }
+        if (floorId && !(await client.query("SELECT 1 FROM factory_floors WHERE id=$1 AND tenant_id=$2 AND status='active'", [floorId,session.user.tenantId])).rowCount) {
+          throw new InspectionInputError("Choose an active floor in this company.");
+        }
+        if (departmentId && !(await client.query("SELECT 1 FROM factory_departments WHERE id=$1 AND tenant_id=$2 AND ($3::uuid IS NULL OR floor_id=$3)", [departmentId,session.user.tenantId,floorId||null])).rowCount) {
+          throw new InspectionInputError("Choose a department in this company and floor.");
+        }
         // 4. Generate unique inspection number
+        await lockNumberSequence(client, session.user.tenantId!, "inspections");
         const countRes = await client.query(
-          `SELECT COUNT(*)::int AS count FROM qc_inspections WHERE tenant_id = $1`,
+          `SELECT COALESCE(MAX(substring(inspection_number from '([0-9]+)$')::bigint),0)::text AS count FROM qc_inspections WHERE tenant_id = $1`,
           [session.user.tenantId]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const prefixMap: Record<string, string> = {
           raw_material: "QC-RAW",
           component: "QC-CMP",
@@ -335,12 +303,17 @@ export async function POST(req: NextRequest) {
             ruleType,
             samplingRuleId || null,
             samplingReason || null,
-            productionProgressPct || (stage === "midline" ? 50 : null),
+            productionProgressPct ?? null,
             polishingSequenceId || null,
             notes || `${stageLabel} for ${itemData.sku} (${itemData.order_number})`,
           ]
         );
         const createdInsp = inspRes.rows[0];
+        const requirements = await loadQualityRequirements(client, session.user.tenantId!, itemData.product_id, stage);
+        await client.query(
+          "UPDATE qc_inspections SET quality_requirements=$1::jsonb WHERE tenant_id=$2 AND id=$3",
+          [JSON.stringify(requirements), session.user.tenantId, createdInsp.id],
+        );
 
         // 6. Build checklist items
         interface TemplateChecklistItem {
@@ -352,31 +325,15 @@ export async function POST(req: NextRequest) {
           toleranceMm?: number;
         }
 
-        const itemsToInsert: TemplateChecklistItem[] = [
-          {
-            id: "dim-len",
-            name: "Overall Length Dimension",
-            type: "measurement",
-            unit: "mm",
-            nominalMm: itemData.length_mm || 2000,
-            toleranceMm: Number(itemData.tolerance_mm) || 2.0,
-          },
-          {
-            id: "dim-wid",
-            name: "Overall Width Dimension",
-            type: "measurement",
-            unit: "mm",
-            nominalMm: itemData.width_mm || 1000,
-            toleranceMm: Number(itemData.tolerance_mm) || 2.0,
-          },
-          {
-            id: "dim-hgt",
-            name: "Overall Height Dimension",
-            type: "measurement",
-            unit: "mm",
-            nominalMm: itemData.height_mm || 760,
-            toleranceMm: Number(itemData.tolerance_mm) || 2.0,
-          },
+        const dimensions: TemplateChecklistItem[] = [
+          ["length", itemData.length_mm], ["width", itemData.width_mm], ["height", itemData.height_mm]
+        ].filter(([,value])=>value != null && Number(value)>0).map(([key,value])=>({
+          id: "dim-"+key, name: "Overall "+String(key).replace(/^./,c=>c.toUpperCase())+" Dimension",
+          type: "measurement", unit: "mm", nominalMm: Number(value),
+          toleranceMm: itemData.tolerance_mm == null ? undefined : Number(itemData.tolerance_mm),
+        }));
+        const baseline: TemplateChecklistItem[] = [
+          ...dimensions,
           {
             id: "chk-joint",
             name: "Mortise & Tenon Joint Fit & Structural Flushness",
@@ -400,7 +357,13 @@ export async function POST(req: NextRequest) {
         ];
 
         // 7. If Polishing Sequence configured, append configurable polishing checkpoints (PRD 7.4)
-        if (polishingSequenceId || stage === "midline") {
+        const itemsToInsert: TemplateChecklistItem[] = requirements.checklist
+          ? requirements.checklist.items.map((item: {name:string;type:string;unit?:string;nominal?:number;tolerance?:number}, index:number) => ({
+              id: "configured-"+index, name:item.name, type:item.type, unit:item.unit,
+              nominalMm:item.nominal, toleranceMm:item.tolerance,
+            }))
+          : baseline;
+        if (!requirements.checklist && (polishingSequenceId || stage === "midline")) {
           const seqRes = await client.query(
             `SELECT step_number, step_name, process_type, inspection_criteria
              FROM qc_polishing_sequences
@@ -419,7 +382,7 @@ export async function POST(req: NextRequest) {
         }
 
         // 8. Generate inspection checklist line items for Piece 1 through Piece N
-        if (stage === "final") {
+        if (!requirements.checklist && stage === "final") {
           itemsToInsert.push(
             { id: "chk-stability", name: "Structural Stability & Weight-bearing Test", type: "checklist" },
             { id: "chk-cleanliness", name: "Cleanliness & Protective Wiping", type: "checklist" },
@@ -428,25 +391,24 @@ export async function POST(req: NextRequest) {
             { id: "chk-customer", name: "Customer-Specific Quality Requirements", type: "checklist" }
           );
         }
-        for (let piece = 1; piece <= effectiveQty; piece++) {
-          for (const item of itemsToInsert) {
+        for (const item of itemsToInsert) {
             await client.query(
               `INSERT INTO qc_inspection_items (
                  tenant_id, inspection_id, piece_number, item_name, item_type,
                  result, nominal_value, tolerance_mm, unit
-               ) VALUES ($1, $2, $3, $4, $5, 'pass', $6, $7, $8)`,
+               ) SELECT $1, $2, piece, $3, $4, 'pass', $5, $6, $7
+                 FROM generate_series(1, $8::int) AS piece`,
               [
                 session.user.tenantId,
                 createdInsp.id,
-                piece,
                 item.name,
                 item.type,
-                item.nominalMm || null,
-                item.toleranceMm || null,
+                item.nominalMm ?? null,
+                item.toleranceMm ?? null,
                 item.unit || "mm",
+                effectiveQty,
               ]
             );
-          }
         }
 
         return createdInsp;
@@ -473,6 +435,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, inspection }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof InspectionInputError) return NextResponse.json({error:error.message},{status:400});
     console.error("POST /api/qc/inspections error:", error);
     return NextResponse.json({ error: error.message || "Failed to create inspection" }, { status: 500 });
   }

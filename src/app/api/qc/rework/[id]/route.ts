@@ -200,18 +200,40 @@ export async function PATCH(
       async (client) => {
         // Fetch current rework order state
         const curRes = await client.query(
-          `SELECT * FROM rework_orders WHERE id = $1 AND tenant_id = $2`,
+          `SELECT * FROM rework_orders WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
           [id, session.user.tenantId]
         );
         if (curRes.rows.length === 0) {
           throw new Error("Rework order not found");
         }
         const current = curRes.rows[0];
+        if (validated.assignedToUserId) {
+          if (!hasPermission(roleId,"rework:manage") || !(await client.query(
+            `SELECT 1 FROM tenant_memberships m JOIN users u ON u.id=m.user_id
+             WHERE m.tenant_id=$1 AND m.user_id=$2 AND m.status='active' AND u.status='active'
+             AND m.role_id IN ('PRODUCTION_SUPERVISOR','QA_MANAGER','COMPANY_ADMIN')`,
+            [session.user.tenantId,validated.assignedToUserId]
+          )).rowCount) throw new Error("Choose an active rework owner in this company.");
+        }
+        if (!hasPermission(roleId,"rework:manage") && current.assigned_to_user_id !== session.user.userId) {
+          throw new Error("Forbidden: this rework order is not assigned to you.");
+        }
         const prevStatus = current.rework_status;
         const newStatus = validated.status || prevStatus;
 
         // Role-based state transition verification
         if (validated.status && validated.status !== prevStatus) {
+          if (newStatus==="assigned" && !(validated.assignedToUserId||current.assigned_to_user_id)) {
+            throw new Error("Choose a rework owner before assigning.");
+          }
+          const transitions:Record<string,string[]> = {
+            open:["assigned","in_progress"], assigned:["in_progress"], in_progress:["completed"],
+            completed:["awaiting_reinspection"], reinspection_failed:["in_progress"],
+            reinspection_passed:["closed"],
+          };
+          if (!transitions[prevStatus]?.includes(newStatus)) {
+            throw new Error(`Invalid rework transition from ${prevStatus} to ${newStatus}.`);
+          }
           // If supervisor: can only transition to 'in_progress' or 'completed'
           if (roleId === "PRODUCTION_SUPERVISOR") {
             const allowed = ["in_progress", "completed"];
@@ -256,7 +278,7 @@ export async function PATCH(
           if (validated.assignedToUserId) {
             params.push(new Date().toISOString());
             updates.push(`assigned_date = $${params.length}`);
-            if (current.rework_status === "open") {
+            if (current.rework_status === "open" && !validated.status) {
               params.push("assigned");
               updates.push(`rework_status = $${params.length}`);
             }
@@ -327,7 +349,7 @@ export async function PATCH(
   } catch (error: any) {
     console.error("PATCH /api/qc/rework/[id] error:", error);
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.errors }, { status: 400 });
+      return NextResponse.json({ error: error.issues }, { status: 400 });
     }
     return NextResponse.json({ error: error.message || "Failed to update rework order" }, { status: 500 });
   }

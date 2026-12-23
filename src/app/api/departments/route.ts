@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
-  if (!hasPermission(session.user.roleId, "company:manage_floors") && !session.user.isSuperAdmin) {
+  if (!hasPermission(session.user.roleId, "company:manage_departments") && !session.user.isSuperAdmin) {
     return NextResponse.json({ error: "Forbidden: Insufficient privileges." }, { status: 403 });
   }
 
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
           [floorId, session.user.tenantId]
         );
         if (floorCheck.rows.length === 0) {
-          throw new Error("Specified factory floor not found in this company.");
+          return null;
         }
       }
 
@@ -112,8 +112,11 @@ export async function POST(req: NextRequest) {
       );
       return res.rows[0];
     }
-  );
-
+  ).catch((error: {code?:string}) => {
+    if (error.code === "23505") return null;
+    throw error;
+  });
+  if (!newDept) return NextResponse.json({error:"Choose a valid floor and a unique department code."}, {status:409});
   await recordAuditEvent({
     tenantId: session.user.tenantId,
     userId: session.user.userId,

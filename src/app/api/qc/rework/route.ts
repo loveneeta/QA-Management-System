@@ -4,6 +4,7 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const createReworkSchema = z.object({
   originalInspectionId: z.string().uuid(),
@@ -135,11 +136,12 @@ export async function POST(req: NextRequest) {
       async (client) => {
         // Generate tenant-scoped sequential rework number (RW-YYYY-XXXX)
         const year = new Date().getFullYear();
+        await lockNumberSequence(client, session.user.tenantId!, "rework");
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM rework_orders WHERE tenant_id = $1 AND rework_number LIKE $2`,
+          `SELECT COALESCE(MAX(substring(rework_number from '([0-9]+)$')::bigint),0)::text as count FROM rework_orders WHERE tenant_id = $1 AND rework_number LIKE $2`,
           [session.user.tenantId, `RW-${year}-%`]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const reworkNumber = `RW-${year}-${seq}`;
 
         const initialStatus = validated.assignedToUserId ? "assigned" : "open";
@@ -227,7 +229,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("POST /api/qc/rework error:", error);
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.errors }, { status: 400 });
+      return NextResponse.json({ error: error.issues }, { status: 400 });
     }
     return NextResponse.json({ error: error.message || "Failed to create rework order" }, { status: 500 });
   }

@@ -25,6 +25,9 @@ export async function GET(req: NextRequest) {
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+  if (!hasPermission(session.user.roleId, "company:manage_users") && !session.user.isSuperAdmin) {
+    return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+  }
 
   // Execute query within tenant context (RLS protects tenant_memberships and user_floor_assignments)
   const users = await withTenantContext(
@@ -109,6 +112,16 @@ export async function POST(req: NextRequest) {
   try {
     await adminClient.query("BEGIN;");
     await adminClient.query("SELECT set_config('app.is_super_admin', 'true', true);");
+    if (floorIds?.length) {
+      const valid = await adminClient.query(
+        "SELECT id FROM factory_floors WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status='active'",
+        [session.user.tenantId, [...new Set(floorIds)]]
+      );
+      if (valid.rowCount !== new Set(floorIds).size) {
+        await adminClient.query("ROLLBACK;");
+        return NextResponse.json({ error: "Choose active floors in this company." }, { status: 400 });
+      }
+    }
 
     // Check if user already exists
     let userId: string;

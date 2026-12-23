@@ -1,0 +1,1 @@
+export default function Loading(){return <main className="max-w-6xl mx-auto p-4 space-y-4" role="status" aria-label="Loading quality management"><div className="h-8 w-64 rounded bg-slate-200 animate-pulse"/>{Array.from({length:5},(_,i)=><div key={i} className="h-24 rounded bg-slate-200 animate-pulse"/>)}<span className="sr-only">Loading quality management</span></main>}
