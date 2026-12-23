@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
       // 1. Verify inspection belongs to current tenant and load metadata for authoritative watermark
       const inspRes = await client.query(
         `SELECT qi.id, qi.inspection_number, qi.stage, qi.status, qi.inspector_id, qi.order_id, qi.order_item_id,
-                qi.product_id, qi.inspected_quantity, po.order_number, p.sku, p.name AS product_name,
+                qi.product_id, qi.inspected_quantity, qi.quality_requirements, po.order_number, p.sku, p.name AS product_name,
                 c.name AS company_name, c.watermark_text,
                 u.full_name AS inspector_name
          FROM qc_inspections qi
@@ -117,15 +117,21 @@ export async function POST(req: NextRequest) {
         return { error: "Submitted inspections cannot receive new inspection photographs.", status: 409 };
       }
       if (photoCategory) {
-        const configured = await client.query(
-          `SELECT 1 FROM qc_photo_templates t JOIN products p ON p.category_id=t.category_id AND p.tenant_id=t.tenant_id
-           WHERE t.tenant_id=$1 AND p.id=$2 AND t.stage=$3 AND t.photo_code=$4 AND t.active
-             AND NOT EXISTS(SELECT 1 FROM qc_photo_templates newer WHERE newer.tenant_id=t.tenant_id
-               AND newer.category_id=t.category_id AND newer.stage=t.stage
-               AND newer.photo_code=t.photo_code AND newer.version>t.version)`,
-          [tenantId, insp.product_id, insp.stage, photoCategory]
-        );
-        if (!configured.rowCount) return { error: "Photo category is not configured for this product and stage.", status: 400 };
+        if (insp.quality_requirements) {
+          if (!insp.quality_requirements.photos.some((photo: {photo_code:string}) => photo.photo_code === photoCategory)) {
+            return { error: "Photo category is not part of this inspection’s saved requirements.", status: 400 };
+          }
+        } else {
+          const configured = await client.query(
+            `SELECT 1 FROM qc_photo_templates t JOIN products p ON p.category_id=t.category_id AND p.tenant_id=t.tenant_id
+             WHERE t.tenant_id=$1 AND p.id=$2 AND t.stage=$3 AND t.photo_code=$4 AND t.active
+               AND NOT EXISTS(SELECT 1 FROM qc_photo_templates newer WHERE newer.tenant_id=t.tenant_id
+                 AND newer.category_id=t.category_id AND newer.stage=t.stage
+                 AND newer.photo_code=t.photo_code AND newer.version>t.version)`,
+            [tenantId, insp.product_id, insp.stage, photoCategory]
+          );
+          if (!configured.rowCount) return { error: "Photo category is not configured for this product and stage.", status: 400 };
+        }
       }
 
       // 2. BUG-005 FIX: Fail closed if defectId does not belong to (tenantId, inspectionId)

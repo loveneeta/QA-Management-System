@@ -17,6 +17,8 @@ import {
 } from "../src/lib/storage";
 
 // Direct imports of Next.js production App Router handlers for authentic HTTP integration testing
+import { GET as getQualityConfigHandler } from "../src/app/api/qc/config/route";
+import { POST as saveTestResultHandler } from "../src/app/api/qc/test-results/route";
 import { POST as createInspectionHandler, GET as listInspectionsHandler } from "../src/app/api/qc/inspections/route";
 import { GET as getInspectionHandler, PATCH as updateInspectionHandler } from "../src/app/api/qc/inspections/[id]/route";
 import { POST as approveInspectionHandler } from "../src/app/api/qc/inspections/[id]/approve/route";
@@ -260,6 +262,21 @@ async function runM13FactoryAcceptanceTests() {
 
     // Step 1: Raw Material QC Inspection (raw_material) via POST /api/qc/inspections
     console.log("  Step 1: Raw Material QC Inspection via POST /api/qc/inspections");
+    // Start with a category baseline, then change it while this inspection is open.
+    const category = (await client.query(
+      "INSERT INTO product_categories(tenant_id,code,name) VALUES($1,$2,'FAT category') RETURNING id",
+      [tenantAId, 'FAT-CAT-' + runId]
+    )).rows[0].id;
+    await client.query("UPDATE products SET category_id=$1 WHERE tenant_id=$2 AND id=$3",[category,tenantAId,productId]);
+    await client.query(`INSERT INTO qc_photo_templates
+      (tenant_id,category_id,stage,photo_code,label,guide_text,aspect_width,aspect_height,required,version,created_by)
+      VALUES($1,$2,'raw_material','front','Front','Straight on',4,3,true,1,$3)`,[tenantAId,category,qaManagerAId]);
+    const originalTest = (await client.query(`INSERT INTO qc_test_templates
+      (tenant_id,category_id,stage,test_code,title,method,acceptance_criteria,required,published,version,created_by)
+      VALUES($1,$2,'raw_material','check','Material check','Inspect certificate','Approved certificate',true,true,1,$3)
+      RETURNING id`,[tenantAId,category,qaManagerAId])).rows[0].id;
+    await client.query(`INSERT INTO qc_product_test_configs(tenant_id,product_id,template_id,instructions,approved_by)
+      VALUES($1,$2,$3,'Original instructions',$4)`,[tenantAId,productId,originalTest,qaManagerAId]);
     const rawReq = makeJsonRequest("http://localhost:3000/api/qc/inspections", "POST", inspectorSessionId, {
       stage: "raw_material",
       orderId,
@@ -275,7 +292,33 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(rawJson.inspection.stage, "raw_material");
     assert(rawJson.inspection.inspection_number.startsWith("QC-RAW"), "Raw inspection number must start with QC-RAW");
     const rawInspId = rawJson.inspection.id;
-    await uploadPhoto(rawInspId);
+    await client.query(`INSERT INTO qc_photo_templates
+      (tenant_id,category_id,stage,photo_code,label,guide_text,aspect_width,aspect_height,required,active,version,created_by)
+      VALUES($1,$2,'raw_material','front','Front','Retired',4,3,false,false,2,$3)`,[tenantAId,category,qaManagerAId]);
+    const newTest = (await client.query(`INSERT INTO qc_test_templates
+      (tenant_id,category_id,stage,test_code,title,method,acceptance_criteria,required,published,version,created_by)
+      VALUES($1,$2,'raw_material','check','New check','New method','New criteria',true,true,2,$3) RETURNING id`,
+      [tenantAId,category,qaManagerAId])).rows[0].id;
+    await client.query("UPDATE qc_product_test_configs SET enabled=false,instructions='Changed' WHERE tenant_id=$1 AND template_id=$2",
+      [tenantAId,originalTest]);
+    const pinnedResponse = await getQualityConfigHandler(makeJsonRequest(
+      "http://localhost:3000/api/qc/config?inspectionId=" + rawInspId,"GET",inspectorSessionId));
+    assert.strictEqual(pinnedResponse.status,200);
+    const pinnedConfig = await pinnedResponse.json();
+    assert.strictEqual(pinnedConfig.photos[0].version,1);
+    assert.strictEqual(pinnedConfig.tests[0].id,originalTest);
+    assert.strictEqual(pinnedConfig.tests[0].product_instructions,'Original instructions');
+    const savePinnedTestResult = (templateId: string) => saveTestResultHandler(makeJsonRequest(
+      "http://localhost:3000/api/qc/test-results","POST",inspectorSessionId,
+      {inspectionId:rawInspId,templateId,result:'pass'}));
+    assert.strictEqual((await savePinnedTestResult(newTest)).status,400);
+    assert.strictEqual((await savePinnedTestResult(originalTest)).status,201);
+    const pinnedPhoto = await uploadEvidenceHandler(makeJsonRequest(
+      "http://localhost:3000/api/qc/evidence/upload","POST",inspectorSessionId,
+      {inspectionId:rawInspId,pieceNumber:1,evidenceType:'inspection_photo',photoCategory:'front',originalImageBase64:photoBase64}));
+    assert.strictEqual(pinnedPhoto.status,201);
+    console.log("  [PASS] Inspection retains original photo and test requirements after configuration changes.");
+
 
     // Submit Raw Material Inspection: 100 accepted
     const rawPutReq = makeJsonRequest(`http://localhost:3000/api/qc/inspections/${rawInspId}`, "PATCH", inspectorSessionId, {

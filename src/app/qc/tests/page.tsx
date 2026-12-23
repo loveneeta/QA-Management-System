@@ -33,7 +33,7 @@ export default function QCTestsPage(){
       if(!response.ok)throw new Error(data.error||'Inspection not found.');
       const found:Inspection=data.inspection;
       const [configResponse,resultsResponse]=await Promise.all([
-        fetch(`/api/qc/config?${new URLSearchParams({productId:found.product_id,stage:found.stage})}`),
+        fetch(`/api/qc/config?${new URLSearchParams({inspectionId:found.id})}`),
         fetch(`/api/qc/test-results?${new URLSearchParams({inspectionId:found.id})}`)]);
       const config=await configResponse.json();const saved=await resultsResponse.json();
       if(!configResponse.ok)throw new Error(config.error);if(!resultsResponse.ok)throw new Error(saved.error);

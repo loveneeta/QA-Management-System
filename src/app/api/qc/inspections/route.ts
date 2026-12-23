@@ -6,6 +6,7 @@ import { hasPermission } from "@/lib/auth/roles";
 import { assignedInspectionScope } from "@/lib/auth/inspection-scope";
 import { recordAuditEvent } from "@/lib/audit";
 import { lockNumberSequence } from "@/lib/db/number-sequence";
+import { loadQualityRequirements } from "@/lib/qc/requirements";
 
 const createInspectionSchema = z.object({
   stage: z.enum(["raw_material", "component", "white_goods", "inline", "midline", "final"]).default("inline"),
@@ -308,6 +309,11 @@ export async function POST(req: NextRequest) {
           ]
         );
         const createdInsp = inspRes.rows[0];
+        const requirements = await loadQualityRequirements(client, session.user.tenantId!, itemData.product_id, stage);
+        await client.query(
+          "UPDATE qc_inspections SET quality_requirements=$1::jsonb WHERE tenant_id=$2 AND id=$3",
+          [JSON.stringify(requirements), session.user.tenantId, createdInsp.id],
+        );
 
         // 6. Build checklist items
         interface TemplateChecklistItem {

@@ -79,7 +79,7 @@ export function CameraEvidenceModal({
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
-    fetch(`/api/qc/config?${new URLSearchParams({ sku, stage })}`, { signal: controller.signal })
+    fetch(`/api/qc/config?${new URLSearchParams({ inspectionId })}`, { signal: controller.signal })
       .then(async response => { if (!response.ok) throw new Error("Photo guidance is unavailable."); return response.json(); })
       .then(data => {
         const categories = data.photos || [];
@@ -88,7 +88,7 @@ export function CameraEvidenceModal({
       })
       .catch(() => { if (!controller.signal.aborted) setCameraError("Photo guidance could not be loaded. Retry before capturing."); });
     return () => controller.abort();
-  }, [isOpen, sku, stage]);
+  }, [isOpen, inspectionId]);
 
   const selectedCategory = photoCategories.find(category => category.photo_code === photoCategory);
 

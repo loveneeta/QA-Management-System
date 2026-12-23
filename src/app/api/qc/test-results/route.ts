@@ -51,20 +51,24 @@ export async function POST(req: NextRequest) {
   const { tenantId, userId } = session.user;
   try {
     const result = await withTenantContext({ tenantId, userId, isSuperAdmin: session.user.isSuperAdmin }, async client => {
-      const inspection = await client.query(`SELECT i.id,i.inspector_id,i.status,i.stage,i.product_id,p.category_id
+      const inspection = await client.query(`SELECT i.id,i.inspector_id,i.status,i.stage,i.product_id,i.quality_requirements,p.category_id
         FROM qc_inspections i JOIN products p ON p.id=i.product_id AND p.tenant_id=i.tenant_id
         WHERE i.tenant_id=$1 AND i.id=$2 FOR UPDATE`, [tenantId,b.inspectionId]);
       if (!inspection.rowCount) return { error: 'Inspection not found.', status: 404 };
       const i = inspection.rows[0];
       if (!canAll && i.inspector_id !== userId) return { error: 'Inspection is not assigned to you.', status: 403 };
       if (!['draft','assigned','in_progress'].includes(i.status)) return { error: 'Submitted inspections are immutable.', status: 409 };
+      const pinned = i.quality_requirements;
+      if (pinned && !pinned.tests.some((test: { id: string }) => test.id === b.templateId)) {
+        return { error: 'Test is not part of this inspection’s saved requirements.', status: 400 };
+      }
       const template = await client.query(`SELECT t.* FROM qc_test_templates t
-        WHERE t.tenant_id=$1 AND t.id=$2 AND t.category_id=$3 AND t.stage=$4 AND t.published
-          AND NOT EXISTS (SELECT 1 FROM qc_test_templates newer WHERE newer.tenant_id=t.tenant_id
-            AND newer.category_id=t.category_id AND newer.stage=t.stage AND newer.test_code=t.test_code AND newer.version>t.version)
-          AND NOT EXISTS (SELECT 1 FROM qc_product_test_configs c WHERE c.tenant_id=t.tenant_id
-            AND c.product_id=$5 AND c.template_id=t.id AND NOT c.enabled)`,
-        [tenantId,b.templateId,i.category_id,i.stage,i.product_id]);
+        WHERE t.tenant_id=$1 AND t.id=$2 AND ($6::boolean OR (t.category_id=$3 AND t.stage=$4)) AND t.published
+          AND ($6::boolean OR NOT EXISTS (SELECT 1 FROM qc_test_templates newer WHERE newer.tenant_id=t.tenant_id
+            AND newer.category_id=t.category_id AND newer.stage=t.stage AND newer.test_code=t.test_code AND newer.version>t.version))
+          AND ($6::boolean OR NOT EXISTS (SELECT 1 FROM qc_product_test_configs c WHERE c.tenant_id=t.tenant_id
+            AND c.product_id=$5 AND c.template_id=t.id AND NOT c.enabled))`,
+        [tenantId,b.templateId,i.category_id,i.stage,i.product_id,!!pinned]);
       if (!template.rowCount) return { error: 'Published test template not available for this product.', status: 400 };
       const t = template.rows[0];
       if (b.result === 'na' && t.required) return { error: 'Required tests cannot be marked not applicable.', status: 400 };

@@ -6,6 +6,7 @@ ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS suspected_root_cause text;
 ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS confirmed_root_cause text;
 ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS closed_at timestamptz;
 ALTER TABLE qc_evidence ADD COLUMN IF NOT EXISTS photo_category text;
+ALTER TABLE qc_inspections ADD COLUMN IF NOT EXISTS quality_requirements jsonb;
 ALTER TABLE quality_cases DROP CONSTRAINT IF EXISTS quality_cases_status_check;
 ALTER TABLE quality_cases ADD CONSTRAINT quality_cases_status_check CHECK (
   status IN ('open','new','under_review','verified','assigned','in_progress','awaiting_qc','resolved','closed','reopened')

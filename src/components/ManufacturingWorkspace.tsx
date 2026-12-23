@@ -318,11 +318,18 @@ export function ManufacturingWorkspace() {
         <ol className="divide-y divide-qa-border border border-qa-border">
           {plan.steps.map((s,i)=><li key={s} className={"flex items-center justify-between gap-3 p-3 "+(i===next?"bg-blue-50":"bg-white")}>
             <span><b>{i+1}. {stageLabels[s]||s}</b></span>
-            <span className="text-xs font-semibold">{i<next?"Complete":i===next?(failed?"On hold":"Ready"):"Waiting"}</span>
+            <span className="flex flex-wrap items-center justify-end gap-2">
+              <span className="text-xs font-semibold">{i<next?"Complete":i===next?(failed?"On hold":"Ready"):"Waiting"}</span>
+              {i===next&&canRecord&&!needsManager&&!ownAssembly&&<button type="button" className={button}
+                onClick={()=>{if(step==="hardware")setTab("hardware");else {
+                  const form=document.getElementById("manufacturing-checkpoint-form");
+                  form?.scrollIntoView({behavior:"smooth",block:"start"});form?.focus({preventScroll:true});
+                }}}>{step==="hardware"?"Open register":"Record check"}</button>}
+            </span>
           </li>)}
         </ol>
         {step==="hardware"&&<button className={button} onClick={()=>setTab("hardware")}>Open hardware register</button>}
-        {step&&canRecord&&!needsManager&&!ownAssembly?<form key={plan.id+next+(template?.id||"")} onSubmit={submitStep} className="space-y-3 border border-qa-border bg-white p-4">
+        {step&&canRecord&&!needsManager&&!ownAssembly?<form id="manufacturing-checkpoint-form" tabIndex={-1} key={plan.id+next+(template?.id||"")} onSubmit={submitStep} className="space-y-3 border border-qa-border bg-white p-4">
           <h3 className="text-lg font-bold">Record: {stageLabels[step]}</h3>
           {step==="final"&&<p className="text-sm">Complete and approve <Link className="text-blue-700 underline" href="/workspace/final_qc">Final QC</Link> first.</p>}
           <label className={label}>Outcome<select className={field} value={outcome} onChange={e=>setOutcome(e.target.value)}>

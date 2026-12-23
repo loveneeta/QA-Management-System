@@ -1,3 +1,4 @@
+import { loadQualityRequirements } from "@/lib/qc/requirements";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
@@ -196,7 +197,7 @@ export async function PATCH(
       },
       async (client) => {
         const inspCheck = await client.query(
-          `SELECT id, status, inspector_id, product_id, stage, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity
+          `SELECT id, status, inspector_id, product_id, stage, quality_requirements, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity
            FROM qc_inspections
            WHERE id = $1 AND tenant_id = $2
            FOR UPDATE`,
@@ -311,34 +312,26 @@ export async function PATCH(
           if (finalRework + finalRejected > 0 && evidence.rows[0].defects < 1) {
             throw new Error("MISSING_EVIDENCE:Rework or rejection requires a defect photo.");
           }
-          const requiredPhotos = await client.query(
-            `SELECT photo_code FROM (SELECT DISTINCT ON (t.photo_code) t.photo_code,t.required,t.active
-              FROM qc_photo_templates t JOIN products p ON p.category_id=t.category_id AND p.tenant_id=t.tenant_id
-              WHERE t.tenant_id=$1 AND p.id=$2 AND t.stage=$3 ORDER BY t.photo_code,t.version DESC) latest
-             WHERE required AND active`, [session.user.tenantId,current.product_id,current.stage]
-          );
-          if (requiredPhotos.rowCount) {
+          const requirements = current.quality_requirements ||
+            await loadQualityRequirements(client,session.user.tenantId!,current.product_id,current.stage);
+          const requiredPhotos = requirements.photos.filter((photo: {required:boolean}) => photo.required);
+          if (requiredPhotos.length) {
             const captured = await client.query(
               `SELECT DISTINCT photo_category FROM qc_evidence WHERE tenant_id=$1 AND inspection_id=$2
                AND photo_category IS NOT NULL`, [session.user.tenantId,inspectionId]
             );
             const categories = new Set(captured.rows.map(row => row.photo_category));
-            const missing = requiredPhotos.rows.filter(row => !categories.has(row.photo_code));
-            if (missing.length) throw new Error(`MISSING_EVIDENCE:Required photo categories missing: ${missing.map(row => row.photo_code).join(', ')}`);
+            const missing = requiredPhotos.filter((row: {photo_code:string}) => !categories.has(row.photo_code));
+            if (missing.length) throw new Error(`MISSING_EVIDENCE:Required photo categories missing: ${missing.map((row: {photo_code:string}) => row.photo_code).join(', ')}`);
           }
-          const requiredTests = await client.query(
-            `SELECT t.test_code,r.id result_id,r.result FROM
-              (SELECT DISTINCT ON (template.test_code) template.id,template.test_code,template.required,template.published
-               FROM qc_test_templates template JOIN products p ON p.category_id=template.category_id AND p.tenant_id=template.tenant_id
-               WHERE template.tenant_id=$1 AND p.id=$2 AND template.stage=$3
-               ORDER BY template.test_code,template.version DESC) t
-             LEFT JOIN qc_product_test_configs cfg ON cfg.tenant_id=$1 AND cfg.product_id=$2 AND cfg.template_id=t.id
-             LEFT JOIN qc_test_results r ON r.tenant_id=$1 AND r.inspection_id=$4 AND r.template_id=t.id
-             WHERE t.required AND t.published AND coalesce(cfg.enabled,true)`,
-            [session.user.tenantId,current.product_id,current.stage,inspectionId]
+          const results = await client.query(
+            'SELECT template_id,result FROM qc_test_results WHERE tenant_id=$1 AND inspection_id=$2',
+            [session.user.tenantId,inspectionId]
           );
-          const missingTests = requiredTests.rows.filter(row => !row.result_id || row.result === 'na');
-          if (missingTests.length) throw new Error(`MISSING_EVIDENCE:Required product tests missing: ${missingTests.map(row => row.test_code).join(', ')}`);
+          const recorded = new Map(results.rows.map(row => [row.template_id,row.result]));
+          const missingTests = requirements.tests.filter((test: {id:string;required:boolean}) =>
+            test.required && (!recorded.has(test.id) || recorded.get(test.id) === 'na'));
+          if (missingTests.length) throw new Error(`MISSING_EVIDENCE:Required product tests missing: ${missingTests.map((row: {test_code:string}) => row.test_code).join(', ')}`);
         }
 
         const nextStatus = submit ? "submitted" : "in_progress";
