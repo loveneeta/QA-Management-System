@@ -774,6 +774,82 @@ export function DashboardShell({
     }
   };
 
+  const roleHome = (() => {
+    const role = user?.roleId;
+    if (user?.isSuperAdmin || role === "PLATFORM_SUPER_ADMIN") return {
+      title: "Platform administration",
+      summary: "Manage tenant access and monitor platform operations.",
+      actions: [
+        { title: "Tenant administration", text: "Review company workspaces and access", href: "/team", icon: Building2 },
+        { title: "Security settings", text: "Review platform security controls", href: "/settings/security", icon: Lock },
+      ],
+      metrics: [["Company workspace", company?.name || user?.tenantName || "Platform"], ["Your access", "Platform administrator"]],
+    };
+    if (role === "COMPANY_ADMIN") return {
+      title: "Administration home",
+      summary: "Set up people, products, and production orders for your factory.",
+      actions: [
+        { title: "Production orders", text: "Create and track customer orders", href: "/orders", icon: ClipboardCheck },
+        { title: "Product catalog", text: "Manage products, dimensions, and drawings", href: "/products", icon: Package },
+        { title: "Team and access", text: "Invite staff and assign roles", href: "/team", icon: Users },
+        { title: "Factory setup", text: "Manage floors and departments", href: "/floors", icon: Layers },
+      ],
+      metrics: [["Products", products.length], ["Orders", orders.length], ["Factory floors", floors.length], ["Team members", teamMembers.length]],
+    };
+    if (role === "QA_MANAGER") return {
+      title: "Senior QC home",
+      summary: "Review quality issues, control inspection standards, and keep production moving.",
+      actions: [
+        { title: "Quality cases and CAPA", text: "Review complaints, corrective actions, and trends", href: "/quality", icon: AlertTriangle },
+        { title: "Final QC review", text: "Review finished product and dispatch readiness", href: "/workspace/final_qc", icon: ShieldCheck },
+        { title: "Inspection standards", text: "Manage checklist and sampling setup", href: "/qc/config", icon: Sliders },
+        { title: "Quality reports", text: "Review inspection performance and trends", href: "/workspace/reports", icon: BarChart3 },
+      ],
+      metrics: [["Orders in view", orders.length], ["Products in scope", products.length], ["Quality role", "Senior review"]],
+    };
+    if (role === "QA_INSPECTOR") return {
+      title: "Inspector home",
+      summary: "Open your inspection work, record results, and attach clear evidence.",
+      actions: [
+        { title: "Start inline inspection", text: "Record first piece and line checks", href: "/qc/inline", icon: ClipboardCheck },
+        { title: "Midline inspection", text: "Check production at its required milestone", href: "/workspace/midline_qc", icon: CheckCircle2 },
+        { title: "Test results", text: "Enter measurements and functional checks", href: "/qc/tests", icon: FileSpreadsheet },
+        { title: "Report a complaint", text: "Capture a defect with photo evidence", href: "/complaints", icon: AlertTriangle },
+      ],
+      metrics: [["Assigned orders", orders.length], ["Products available", products.length], ["Your role", "Quality inspector"]],
+    };
+    if (role === "PRODUCTION_SUPERVISOR") return {
+      title: "Production supervisor home",
+      summary: "Follow floor work, resolve rework, and check order readiness.",
+      actions: [
+        { title: "Production orders", text: "See order priorities and progress", href: "/orders", icon: ClipboardCheck },
+        { title: "Rework queue", text: "Update assigned repair work", href: "/workspace/rework", icon: Wrench },
+        { title: "Manufacturing flow", text: "Review stage progress and handoffs", href: "/manufacturing", icon: Layers },
+        { title: "Dispatch status", text: "Check cleared work and shipments", href: "/operations", icon: Truck },
+      ],
+      metrics: [["Visible orders", orders.length], ["Products in scope", products.length], ["Your role", "Production supervisor"]],
+    };
+    if (role === "EMPLOYEE_REPORTER") return {
+      title: "Team member home",
+      summary: "Report a product or workplace quality concern and follow its status.",
+      actions: [
+        { title: "Report a quality issue", text: "Describe the issue and add photos", href: "/complaints", icon: AlertTriangle },
+        { title: "My reported issues", text: "Review the complaint workspace", href: "/complaints", icon: FileText },
+      ],
+      metrics: [["Available task", "Submit a concern"], ["Your access", "Employee reporter"]],
+    };
+    return {
+      title: role === "AUDITOR" ? "Audit and reports home" : "Workspace home",
+      summary: role === "AUDITOR" ? "Review approved quality records and reports for your company." : "Open the work available to your account.",
+      actions: [
+        { title: "Quality reports", text: "Review available quality summaries", href: "/workspace/reports", icon: BarChart3 },
+        { title: "Quality records", text: "Review cases and inspection history", href: "/quality", icon: FileText },
+        { title: "Production orders", text: "View order records", href: "/orders", icon: ClipboardCheck },
+      ],
+      metrics: [["Orders in view", orders.length], ["Products in view", products.length], ["Your role", role || "Workspace user"]],
+    };
+  })();
+
   // Filtered lists
   const filteredProducts = products.filter(
     (p) => (categoryFilter === "ALL" || p.category_id === categoryFilter || (categoryFilter === "NONE" && !p.category_id)) && (
@@ -1187,49 +1263,29 @@ export function DashboardShell({
             </div>
           )}
 
-          {/* TAB: OVERVIEW, TEAM, COMPANY, FLOORS */}
+          {/* Role-specific landing page */}
           {activeTab === "overview" && (
             <div className="space-y-7">
               <section className="overview-intro">
-                <svg className="overview-art" viewBox="0 0 220 155" aria-hidden="true">
-                  <circle cx="115" cy="76" r="66" fill="#ffffff" opacity=".09"/>
-                  <circle cx="115" cy="76" r="48" fill="none" stroke="#ffffff" opacity=".18"/>
-                  <g transform="rotate(-9 108 77)">
-                    <rect x="70" y="25" width="75" height="107" rx="10" fill="#dcd5ff"/>
-                    <rect x="78" y="35" width="59" height="88" rx="5" fill="#fff"/>
-                    <rect x="94" y="20" width="28" height="13" rx="5" fill="#b7a8ff"/>
-                    {[52,74,96].map((y,i)=><g key={y}>
-                      <circle cx="89" cy={y} r="6" fill={["#8edcc6","#ffd1a3","#b7a8ff"][i]}/>
-                      <path d={`M101 ${y-2}h25 M101 ${y+3}h17`} stroke="#a39acb" strokeWidth="2" strokeLinecap="round"/>
-                    </g>)}
-                  </g>
-                  <circle cx="151" cy="109" r="17" fill="#8edcc6"/>
-                  <path d="m143 109 5 5 10-11" fill="none" stroke="#245b51" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
-                  <path d="M40 37v12m-6-6h12 M174 54v10m-5-5h10" stroke="#ffcfab" strokeWidth="3" strokeLinecap="round"/>
-                </svg>
-                <div className="overview-eyebrow"><ShieldCheck size={16}/> Quality operations</div>
-                <h1>Workspace overview</h1>
+                <div className="overview-eyebrow"><ShieldCheck size={16}/> {user?.roleId?.replaceAll("_", " ") || "Quality operations"}</div>
+                <h1>{roleHome.title}</h1>
                 <p>Welcome{user?.fullName ? `, ${user.fullName.split(" ")[0]}` : ""}. Choose a task to get started.</p>
+                <p>{roleHome.summary}</p>
                 <div className="overview-company"><Building2 size={16}/>{company?.name || user?.tenantName || "Company workspace"}</div>
               </section>
               <section>
-                <div className="section-heading"><div><h2>Quick actions</h2><p>Common tasks for your quality team.</p></div></div>
+                <div className="section-heading"><div><h2>Your work</h2><p>Shortcuts for your role.</p></div></div>
                 <div className="quick-grid">
-                  {[
-                    { title: "Start inspection", text: "Open inline quality checks", href: "/qc/inline", icon: ClipboardCheck },
-                    { title: "Record test results", text: "Enter results for an inspection", href: "/qc/tests", icon: CheckCircle2 },
-                    { title: "Report a complaint", text: "Submit an issue with photos", href: "/complaints", icon: AlertTriangle },
-                    { title: "Review quality cases", text: "Track CAPA and quality trends", href: "/quality", icon: FileText },
-                  ].filter(item => canOpenWorkspace(item.href, user?.roleId || "")).map(({ title, text, href, icon: Icon }) => <Link key={href} href={href} className="quick-card">
+                  {roleHome.actions.filter(item => canOpenWorkspace(item.href, user?.roleId || "") || (user?.isSuperAdmin && item.href === "/team")).map(({ title, text, href, icon: Icon }) => <Link key={href} href={href} className="quick-card">
                     <span className="quick-icon"><Icon size={21}/></span><span><strong>{title}</strong><small>{text}</small></span>
                     <ExternalLink size={15} className="quick-arrow"/>
                   </Link>)}
                 </div>
               </section>
               <section>
-                <div className="section-heading"><div><h2>Workspace snapshot</h2><p>Current records in your company.</p></div></div>
+                <div className="section-heading"><div><h2>Your workspace</h2><p>Current records and access relevant to your role.</p></div></div>
                 <div className="snapshot-grid">
-                  {[["Products", products.length], ["Orders", orders.length], ["Factory floors", floors.length], ["Team members", teamMembers.length]].map(([label, count]) =>
+                  {roleHome.metrics.map(([label, count]) =>
                     <div className="snapshot-item" key={label}><span>{label}</span><strong>{count}</strong></div>)}
                 </div>
               </section>
