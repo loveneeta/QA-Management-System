@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import { hasPermission } from '@/lib/auth/roles';
-import { WorkspaceFrame } from '@/components/WorkspaceFrame';
 import { SearchSelect } from '@/components/SearchSelect';
 
 type Inspection = {id:string;inspection_number:string;status:string;stage:string;sku:string;product_name:string;order_number:string;product_id:string};
@@ -49,7 +48,7 @@ export default function QCTestsPage(){
       const data=await response.json();if(!response.ok)throw new Error(data.error||'Test result could not be saved.');
       setSuccess(`${test.title}: ${data.result.result} saved.`);setResults(current=>[...current.filter(item=>item.template_id!==test.id),data.result]);
     }catch(e){setError(String(e));}finally{setBusy(false);}}
-  return <WorkspaceFrame><main className="mx-auto max-w-4xl space-y-5 p-4 pb-24 sm:p-8">
+  return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-24 sm:p-8">
     <header><Link href="/" className="text-sm font-medium text-blue-700 underline">← Dashboard</Link>
       <h1 className="mt-2 text-2xl font-bold sm:text-3xl">Record QC tests</h1>
       <p className="text-sm text-slate-600">Open an inspection, follow its approved test method, and save each result before submitting QC.</p></header>
@@ -82,5 +81,5 @@ export default function QCTestsPage(){
         <button disabled={busy||!(hasPermission(role,'qc:update_all')||hasPermission(role,'qc:update_assigned'))||!['draft','assigned','in_progress'].includes(inspection.status)} className="min-h-11 rounded-xl bg-slate-900 px-4 font-semibold text-white disabled:opacity-40 sm:col-span-2">
           {previous?'Update result':'Save result'}</button>
       </form>;})}</>}
-  </main></WorkspaceFrame>;
+  </main>;
 }

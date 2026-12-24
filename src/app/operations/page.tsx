@@ -3,7 +3,6 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { SearchSelect } from "@/components/SearchSelect";
 import { hasPermission } from "@/lib/auth/roles";
-import { WorkspaceFrame } from "@/components/WorkspaceFrame";
 
 type Row=Record<string,any>;
 type View="tasks"|"trace"|"history"|"suppliers"|"metrics";
@@ -62,7 +61,7 @@ export default function Operations(){
   const inspectLink=(r:Row)=><Link className="font-semibold text-blue-700 underline" href={"/qc/inspection/"+r.id}>{r.inspection_number}</Link>;
   const employee=role==="EMPLOYEE_REPORTER";
   const tabs=(Object.keys(labels) as View[]).filter(v=>(!employee||v==="tasks")&&(company||!["suppliers","metrics"].includes(v)));
-  return <WorkspaceFrame><main className="mx-auto max-w-5xl space-y-5 p-4 pb-24 sm:p-8">
+  return <main className="mx-auto max-w-5xl space-y-5 p-4 pb-24 sm:p-8">
     <header><h1 className="text-2xl font-bold text-slate-900">Work & quality traceability</h1>
       <p className="text-sm text-slate-600">Your assignments, batch history and quality performance.</p></header>
     <nav className="flex flex-wrap gap-2" aria-label="Operations views">{tabs.map(v=><button key={v}
@@ -137,5 +136,5 @@ export default function Operations(){
         <button disabled={busy} className="bg-blue-800 px-4 py-3 text-white disabled:opacity-50">Save cost</button>
       </form>}
     </section>}
-  </main></WorkspaceFrame>;
+  </main>;
 }

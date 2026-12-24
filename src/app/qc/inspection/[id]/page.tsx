@@ -6,7 +6,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CameraEvidenceModal } from "@/components/CameraEvidenceModal";
 import { hasPermission } from "@/lib/auth/roles";
 import { InspectionAmendments } from "@/components/InspectionAmendments";
-import { WorkspaceFrame } from "@/components/WorkspaceFrame";
 
 type Item = { verified_at?:string|null; reviewed?:boolean; id: string; piece_number: number; item_name: string; result: "pass"|"fail"|"na";
   measured_value: number|string|null; remarks: string|null; item_type?:string;
@@ -139,7 +138,7 @@ export default function InspectionPage() {
       ? {...i,reviewed:true} : i));
   }
   function changeItem(id:string,patch:Partial<Item>){setItems(current=>current.map(i=>i.id===id?{...i,...patch}:i));}
-  return <WorkspaceFrame><main className={isFinal?"space-y-3":"space-y-5"}>
+  return <main className={isFinal?"space-y-3":"space-y-5"}>
     <Link href="/workspace/final_qc" className="text-sm text-teal-700 underline">← Final QC</Link>
     <div id="inspection-feedback">
       {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}
@@ -239,5 +238,5 @@ export default function InspectionPage() {
         inspectorName={name} evidenceType={camera} showToast={(type,text)=>type==="error"?setError(text):setMessage(text)}
         onEvidenceUploaded={async()=>{setCamera(null);setMessage("Photo saved.");}}/>}
     </>}
-  </main></WorkspaceFrame>;
+  </main>;
 }

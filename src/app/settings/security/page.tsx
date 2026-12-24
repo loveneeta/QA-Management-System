@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { WorkspaceFrame } from "@/components/WorkspaceFrame";
 
 interface MfaStatus {
   mfaEnabled: boolean;
@@ -107,7 +106,7 @@ export default function SecuritySettingsPage() {
   }
 
   return (
-    <WorkspaceFrame><main className="max-w-2xl mx-auto p-6 space-y-6">
+    <main className="max-w-2xl mx-auto p-6 space-y-6">
       <div className="flex items-center justify-between">
         <Link href="/" className="text-sm text-blue-600 hover:underline">
           ← Back to Dashboard
@@ -221,6 +220,6 @@ export default function SecuritySettingsPage() {
           )}
         </section>
       )}
-    </main></WorkspaceFrame>
+    </main>
   );
 }

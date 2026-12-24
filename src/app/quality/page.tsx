@@ -10,7 +10,6 @@ import { WorkspacePerformance } from "@/components/WorkspacePerformance";
 import { OrderProductPicker, type OrderProduct } from "@/components/OrderProductPicker";
 import { SearchSelect } from "@/components/SearchSelect";
 import { QualityOperationsMap } from "@/components/QualityOperationsMap";
-import { WorkspaceFrame } from "@/components/WorkspaceFrame";
 
 type Row = Record<string, string | number | null>;
 type Data = {
@@ -307,7 +306,7 @@ export default function Quality() {
   }
   function createFromDefect(id:string){setDefect(id);setTab("capa");setCreateOpen(true);setSelected(null);
     requestAnimationFrame(()=>document.getElementById("create-capa")?.scrollIntoView({behavior:"smooth",block:"start"}));}
-  return <WorkspaceFrame><main className="space-y-5">
+  return <main className="space-y-5">
     <header className="quality-page-header">
       <div><p className="page-kicker">Quality workspace</p><h1>Quality management</h1>
         <p>Track corrective actions, review trends and manage defect types.</p></div>
@@ -430,5 +429,5 @@ export default function Quality() {
       <h2 className="text-lg font-semibold">Defect types</h2>
       {data.taxonomy?.map(t=><p key={t.code} className="text-sm">{t.label} · {t.active?"Active":"Inactive"}</p>)}
     </section>}
-  </main></WorkspaceFrame>;
+  </main>;
 }
