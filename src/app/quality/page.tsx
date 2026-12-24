@@ -230,13 +230,36 @@ function OwnerPicker({ owners }: { owners: Row[] }) {
     options={owners.map(o=>({value:String(o.id),label:String(o.full_name)}))}/>;
 }
 
+function CaseLifecycle({ status }: { status: string }) {
+  const stages = [
+    { id:"open", label:"Open" },
+    { id:"assigned", label:"Assigned" },
+    { id:"resolved", label:"Resolved" },
+    { id:"closed", label:"Closed" },
+  ];
+  const active = Math.max(0, stages.findIndex(stage=>stage.id===status));
+  return <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label={`CAPA lifecycle: ${title(status)}`}>
+    {stages.map((stage,index)=>{
+      const current=stage.id===status;
+      const done=index<active;
+      return <li key={stage.id} aria-current={current?"step":undefined} className={`border-l-4 px-3 py-2 ${current?"border-blue-800 bg-blue-50":done?"border-emerald-600 bg-emerald-50":"border-slate-200 bg-slate-50"}`}>
+        <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">Step {index+1}</span>
+        <span className={`mt-0.5 block text-sm font-semibold ${current?"text-blue-900":done?"text-emerald-900":"text-slate-600"}`}>{stage.label}</span>
+      </li>;
+    })}
+  </ol>;
+}
+
 export default function Quality() {
   const [tab,setTab]=useState<"capa"|"reports"|"types"|"patterns"|"integrations">("reports");
   useEffect(()=>{
-    const openAnalytics=()=>{if(window.location.hash==="#analytics")setTab("reports");};
-    openAnalytics();
-    window.addEventListener("hashchange",openAnalytics);
-    return ()=>window.removeEventListener("hashchange",openAnalytics);
+    const openSection=()=>{
+      if(window.location.hash==="#analytics")setTab("reports");
+      if(window.location.hash==="#capa")setTab("capa");
+    };
+    openSection();
+    window.addEventListener("hashchange",openSection);
+    return ()=>window.removeEventListener("hashchange",openSection);
   },[]);
   const [page,setPage]=useState(1),[search,setSearch]=useState(""),[revision,setRevision]=useState(0);
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState("");
@@ -321,11 +344,16 @@ export default function Quality() {
       </section>
       {selected&&data.manager&&<ManageCase key={String(selected.id)} row={selected} data={data} busy={busy}
         cancel={()=>setSelected(null)} save={async(e,a)=>{const ok=await save(e,a);if(ok)setSelected(null);return ok;}}/>}
-      {data.cases.map(r=><article key={String(r.id)} className="space-y-3 rounded-xl border bg-white p-4 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-2"><h3 className="text-lg font-semibold">{r.title}</h3>
-          <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-semibold text-indigo-800">{title(String(r.status))}</span></div>
+      {data.cases.map(r=><article key={String(r.id)} className="space-y-3 border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-[11px] font-bold uppercase tracking-wide text-blue-800">Quality case</p><h3 className="mt-1 text-lg font-semibold text-slate-900">{r.title}</h3></div>
+          <span className="border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-900">{title(String(r.status))}</span></div>
+        <CaseLifecycle status={String(r.status)}/>
         <p className="text-sm">{r.description}</p>
-        <p className="break-all text-xs text-slate-600">{r.sku||"No SKU"} · {r.order_number||"No order"} · Due: {r.due_date||"—"} · {r.id}</p>
+        <div className="grid gap-2 border-y border-slate-100 py-2 text-xs text-slate-600 sm:grid-cols-3">
+          <p><strong className="text-slate-800">Product</strong><br/>{r.sku||"Not linked"}</p>
+          <p><strong className="text-slate-800">Production order</strong><br/>{r.order_number||"Not linked"}</p>
+          <p><strong className="text-slate-800">Due date</strong><br/>{r.due_date||"Not set"}</p>
+        </div>
         {r.corrective_action&&<p className="text-sm"><strong>Resolution:</strong> {r.corrective_action}</p>}
         {r.suspected_root_cause&&<p className="text-sm"><strong>Suspected cause:</strong> {r.suspected_root_cause}</p>}
         {r.confirmed_root_cause&&<p className="text-sm"><strong>Confirmed cause:</strong> {r.confirmed_root_cause}</p>}
