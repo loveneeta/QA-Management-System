@@ -439,6 +439,20 @@ export function DashboardShell({
     loadData();
   }, []);
 
+  // Recheck orders on entry so lines created elsewhere are immediately available in Inline QC.
+  useEffect(() => {
+    if (activeTab !== "inline_qc") return;
+    let cancelled = false;
+    void fetch("/api/orders").then(async (res) => {
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!cancelled) setOrders(data.orders || []);
+    }).catch(() => {
+      if (!cancelled) showToast("error", "Could not refresh production orders for Inline QC.");
+    });
+    return () => { cancelled = true; };
+  }, [activeTab]);
+
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     if (typeof window !== "undefined") {

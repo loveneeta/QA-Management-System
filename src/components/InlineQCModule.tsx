@@ -278,6 +278,13 @@ export function InlineQCModule({
     setShowCreateModal(true);
   };
 
+  const handleStartInlineInspection = (order: OrderItem, item: OrderItem["items"][number]) => {
+    setCreateStage("inline");
+    setSelectedOrderId(order.id);
+    setSelectedOrderItemId(item.id);
+    setShowCreateModal(true);
+  };
+
   // Submit create inspection
   const handleCreateInspection = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -555,6 +562,39 @@ export function InlineQCModule({
           </button>}
         </div>
       </div>
+
+      {/* Pending production order lines are the work queue for first-5 inline QC. */}
+      <section className="border border-qa-border bg-white" aria-labelledby="inline-order-queue-title">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-qa-border px-4 py-3">
+          <div>
+            <h2 id="inline-order-queue-title" className="text-base font-bold text-qa-navy">Orders awaiting inline QC</h2>
+            <p className="mt-0.5 text-xs text-qa-muted">New production order lines appear here until inline inspection starts.</p>
+          </div>
+          <span className="border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">
+            {pendingOrderLines.length} pending
+          </span>
+        </div>
+        {pendingOrderLines.length === 0 ? (
+          <p className="px-4 py-4 text-sm text-qa-muted">No order lines are waiting for inline QC. Refresh the order list to check for new orders.</p>
+        ) : (
+          <ul className="divide-y divide-qa-border">
+            {pendingOrderLines.map(({ order, item }) => (
+              <li key={item.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="font-semibold text-qa-navy">{order.order_number} <span className="font-normal text-qa-muted">· {item.sku}</span></p>
+                  <p className="mt-0.5 text-sm text-qa-text">{item.productName} · {item.orderedQuantity} ordered</p>
+                </div>
+                {(hasPermission(user?.roleId || "", "qc:create") || hasPermission(user?.roleId || "", "qc:create_assigned")) && (
+                  <button type="button" onClick={() => handleStartInlineInspection(order, item)}
+                    className="min-h-10 shrink-0 border border-qa-navy bg-qa-navy px-4 py-2 text-sm font-semibold text-white hover:bg-qa-blue">
+                    Start inline QC
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {/* KPI Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
