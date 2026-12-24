@@ -66,14 +66,11 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
   const user = profile === undefined ? remoteProfile : profile;
   const availableTenants = profile === undefined ? remoteTenants : tenants;
   const current = groups.flatMap(g => g.items).find(item => item.href === pathname);
-  const qualityLinks=groups[1].items.filter(item=>canOpenWorkspace(item.href,user?.roleId||""));
   const navWords = navSearch.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const visibleGroups = groups.map(group => ({...group, items: group.items.filter(item =>
     canOpenWorkspace(item.href, user?.roleId || "") &&
     navWords.every(word => (group.title + " " + item.label).toLowerCase().includes(word))
   )})).filter(group => group.items.length > 0);
-  const inQuality=pathname.startsWith("/qc/")||pathname.startsWith("/quality")||pathname.startsWith("/operations")||pathname.startsWith("/complaints")||
-    pathname.startsWith("/workspace/midline_qc")||pathname.startsWith("/workspace/final_qc")||pathname.startsWith("/workspace/rework");
   const mobileItems = [
     { label: "Home", href: "/", icon: LayoutDashboard },
     { label: "Inspect", href: "/qc/inline", icon: ClipboardCheck },
@@ -140,15 +137,6 @@ export function WorkspaceFrame({ children, profile, tenants = [], onSwitch, swit
       <div className="workspace-content">
         {switchError && <p role="alert" className="mb-3 text-red-700">{switchError}</p>}
         <div className="workspace-location"><Link href="/">Workspace</Link><ChevronDown size={13} className="location-separator"/><span>{current?.label || "Overview"}</span></div>
-        {inQuality&&qualityLinks.length>0&&<nav className="mobile-workflow-links" aria-label="Quality navigation">
-          <label>Quality workspace
-            <select value={qualityLinks.some(item => item.href === pathname) ? pathname : ""}
-              onChange={e => { if (e.target.value) router.push(e.target.value); }}>
-              {!qualityLinks.some(item => item.href === pathname) && <option value="">Choose a quality page</option>}
-              {qualityLinks.map(({href,label})=><option key={href} value={href}>{label}</option>)}
-            </select>
-          </label>
-        </nav>}
         {profile === undefined && !profileLoaded ? <p role="status">Loading workspace…</p>
           : !user ? <p role="alert">Your session could not be loaded. <Link href="/login">Sign in</Link></p>
           : !canOpenWorkspace(pathname, user.roleId) ? <section className="rounded-xl border bg-white p-5">

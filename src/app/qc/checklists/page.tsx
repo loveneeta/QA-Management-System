@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SearchSelect } from "@/components/SearchSelect";
 import { qcStages, suggestedChecks } from "@/lib/qc/checklist";
+import { WorkspaceFrame } from "@/components/WorkspaceFrame";
 
 type Category={id:string;name:string;code:string};
 type Product={id:string;sku:string;name:string;category_id:string|null};
@@ -27,7 +28,7 @@ export default function Checklists(){
       const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save.");await load();
       setMessage("Checklist version "+d.version+" saved for new inspections.");setItems([blank()]);setReference("");
     }catch(err){setMessage(String(err));}finally{setBusy(false);}}
-  return <main className="mx-auto max-w-4xl space-y-5 p-4 pb-24 sm:p-8">
+  return <WorkspaceFrame><main className="mx-auto max-w-4xl space-y-5 p-4 pb-24 sm:p-8">
     <Link className="text-blue-700 underline" href="/qc/config">← Photo & test setup</Link>
     <h1 className="text-2xl font-bold">Product checklists</h1>
     <p className="text-sm text-slate-600">Set a category baseline or override it for one product. New versions apply to new inspections only. Use approved specifications for measurements.</p>
@@ -72,5 +73,5 @@ export default function Checklists(){
         }}>Copy to editor</button>
       </article>)}
     </section>
-  </main>;
+  </main></WorkspaceFrame>;
 }

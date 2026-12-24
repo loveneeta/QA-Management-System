@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import { SearchSelect } from '@/components/SearchSelect';
+import { WorkspaceFrame } from '@/components/WorkspaceFrame';
 
 type Category = { id:string; name:string; code:string };
 type Product = { id:string; name:string; sku:string; category_id:string };
@@ -57,7 +58,7 @@ export default function QCConfigPage() {
     } catch(e){setError(String(e));} finally{setBusy(false);}
   }
 
-  return <main className="mx-auto max-w-5xl space-y-6 p-4 pb-24 sm:p-8">
+  return <WorkspaceFrame><main className="mx-auto max-w-5xl space-y-6 p-4 pb-24 sm:p-8">
     <header className="space-y-2"><Link href="/" className="text-sm font-medium text-blue-700 underline">← Dashboard</Link>
       <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">QC photo and test setup</h1>
       <p className="text-sm text-slate-600">Set approved photo views and test procedures by product category and inspection stage. Each save creates a new version.</p></header>
@@ -119,5 +120,5 @@ export default function QCConfigPage() {
       <div className="mt-3 space-y-2">{templates.tests.map(t=><article key={String(t.id)} className="rounded-xl border p-3 text-sm"><strong>{String(t.title)}</strong> · v{String(t.version)}<p className="text-slate-600">{String(t.test_code)} · {t.required?'Required':'Optional'} · {t.published?'Published':'Draft'}</p><p>{String(t.acceptance_criteria)}</p></article>)}
         {!templates.tests.length&&<p className="text-sm text-slate-500">No tests configured.</p>}</div></div></section>
     </>}
-  </main>;
+  </main></WorkspaceFrame>;
 }

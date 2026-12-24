@@ -690,3 +690,124 @@ html, body, .workspace, .workspace-content, .workspace-sidebar,
   .search-select-options button { font-size: 16px; min-height: 48px; }
   .workspace-sidebar .nav-link { min-height: 46px; }
 }
+
+/* Unified ERP workspace: shared by dashboards, QC, complaints, products and admin. */
+:root {
+  --ink: #172b43;
+  --muted: #586b7e;
+  --line: #d7dee6;
+  --accent: #235da4;
+  --canvas: #ffffff;
+  --surface: #ffffff;
+}
+html, body, .workspace, .workspace-content { background: #fff !important; color: var(--ink); }
+.workspace { min-height: 100dvh; }
+.workspace-header {
+  height: 62px; padding: 0 22px; background: #fff !important;
+  border-bottom: 1px solid var(--line); box-shadow: none;
+}
+.workspace-brand { gap: 10px; }
+.brand-mark { width: 34px; height: 34px; border-radius: 0 !important; background: #174a80 !important; box-shadow: none; }
+.brand-link strong { color: #172b43; font-size: 15px; letter-spacing: 0; }
+.brand-link small { color: #627487; font-size: 11px; }
+.workspace-body { grid-template-columns: 232px minmax(0,1fr); }
+.workspace-sidebar {
+  top: 62px; height: calc(100dvh - 62px); padding: 14px 10px 24px;
+  background: #14283e !important; border-right: 1px solid #0d2035 !important;
+}
+.sidebar-company {
+  margin-bottom: 16px; padding: 10px; border-color: #344a61 !important;
+  background: #1c344d !important; color: #d9e6f2 !important;
+}
+.sidebar-company strong, .sidebar-company small { color: #f5f8fb !important; }
+.sidebar-company small { color: #aebed0 !important; }
+.nav-search { margin-bottom: 16px; border-color: #42566c; background: #1b324a; color: #c3d1de; }
+.nav-search input { color: #fff; }
+.nav-search input::placeholder { color: #b5c2cf; }
+.nav-group + .nav-group { margin-top: 13px; }
+.nav-group p { margin: 0 10px 5px; color: #a9bacb !important; font-size: 10px; letter-spacing: .1em; }
+.nav-link {
+  min-height: 36px; padding: 7px 10px; margin: 1px 0; border: 0 !important;
+  border-left: 3px solid transparent !important; color: #d5e0e9 !important; font-size: 13px;
+}
+.nav-link svg, .nav-group[data-group] .nav-link svg { color: #a9bdd0 !important; }
+.nav-link:hover { background: #203b58 !important; color: #fff !important; }
+.nav-link.active {
+  border-left-color: #42a5f5 !important; background: #244668 !important;
+  color: #fff !important; font-weight: 650;
+}
+.nav-link.active svg { color: #9ed1ff !important; }
+.workspace-content { min-height: calc(100dvh - 62px); padding: 17px clamp(16px, 2.3vw, 34px) 40px; }
+.workspace-location { margin-bottom: 16px; color: #65778a; font-size: 12px; }
+.workspace-location a { text-decoration: none; }
+.workspace-location a:hover { color: #174a80; text-decoration: underline; }
+.workspace-location span { color: #253b53; }
+.workspace-content > main { width: 100%; }
+.workspace-content :where(h1) { margin-top: 0; color: #172b43 !important; font-size: clamp(24px,2vw,30px); letter-spacing: -.025em; line-height: 1.2; }
+.workspace-content :where(h2) { color: #1b344f; }
+.workspace-content :where(section, article, form, details) { border-radius: 0 !important; box-shadow: none !important; }
+.workspace-content :where(.bg-white, .bg-qa-surface, .bg-qa-bg) { background-color: #fff !important; }
+.workspace-content :where(.border, [class*="border-"]) { border-color: var(--line); }
+.workspace-content :where(button, a.button) { border-radius: 0 !important; }
+.workspace-content :where(button:not(:disabled)) { touch-action: manipulation; }
+.workspace-content :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea) {
+  min-height: 40px; border-radius: 0 !important; border-color: #b8c6d4; background: #fff; color: #172b43;
+}
+.workspace-content :where(input,select,textarea):focus { border-color: #235da4; outline-color: #235da4; box-shadow: 0 0 0 2px #235da422; }
+.workspace-content :where(label) { color: #2b4158; }
+.workspace-content :where(table) { border-collapse: collapse; }
+.workspace-content :where(table th) { background: #edf1f5 !important; color: #3d5268 !important; font-size: 10px; letter-spacing: .06em; }
+.workspace-content :where(table td, table th) { border-color: var(--line); }
+.workspace-content :where(table tbody tr:hover) { background-color: #f5f8fb; }
+.workspace-content .quality-tabs { display: flex; gap: 0; overflow-x: auto; border: 1px solid var(--line); background: #edf1f5; }
+.workspace-content .quality-tabs button { flex: 0 0 auto; min-height: 42px; padding: 9px 15px; border: 0; border-right: 1px solid var(--line); background: transparent; color: #435970; font-size: 13px; }
+.workspace-content .quality-tabs button.selected { background: #fff; color: #174a80; box-shadow: inset 0 -3px #235da4 !important; }
+.workspace-content .overview-intro { background: #f2f6fa !important; border: 1px solid var(--line); border-left: 4px solid #235da4; padding: 19px !important; }
+.workspace-content .overview-eyebrow { color: #235da4 !important; }
+.workspace-content .overview-intro h1 { margin: 8px 0 4px; color: #172b43 !important; }
+.workspace-content .overview-intro p { color: #526477 !important; }
+.workspace-content .overview-company { margin-top: 12px; border: 1px solid var(--line); color: #344b62 !important; }
+.workspace-content .quick-grid { gap: 8px; }
+.workspace-content .quick-card { min-height: 68px; padding: 12px; border: 1px solid var(--line); background: #fff !important; }
+.workspace-content .quick-icon { width: 34px; height: 34px; background: #eaf2fb !important; color: #235da4 !important; }
+.workspace-content .quick-card strong { font-size: 13px; }
+.workspace-content .quick-card small { font-size: 11px; }
+.workspace-content .snapshot-grid { gap: 8px; }
+.workspace-content .snapshot-item { padding: 12px; border: 1px solid var(--line); border-top: 2px solid #235da4; background: #fff !important; }
+.workspace-content .snapshot-item strong { font-size: 22px; }
+.workspace-content :where(.bg-qa-navy, .bg-blue-800, .bg-blue-700, .bg-blue-600) { background-color: #174a80 !important; }
+.workspace-content :where(.text-qa-accent, .text-blue-700, .text-blue-800) { color: #174a80; }
+.workspace-content :where(.bg-qa-navy, .bg-blue-800, .bg-blue-700, .bg-blue-600):hover { background-color: #103c6a !important; }
+.workspace-content .mobile-workflow-links { display: none !important; }
+.login-page { background: #f4f6f8 !important; }
+.login-panel { border: 1px solid var(--line); border-radius: 0 !important; box-shadow: none !important; }
+.login-story { background: #14283e !important; color: #fff !important; border-right: 0; }
+.login-story h1, .login-story p, .login-story .login-kicker, .login-story .brand-link, .login-story .brand-link small { color: #fff !important; }
+.login-form { background: #fff; }
+.login-input, .login-submit, .login-error { border-radius: 0 !important; }
+.login-submit { background: #174a80; }
+@media (max-width: 900px) {
+  .workspace-header { height: 58px; padding: 0 12px; }
+  .workspace-menu-button { display: grid; border: 1px solid var(--line); color: #314b65; }
+  .workspace-body { display: block; }
+  .workspace-sidebar { top: 58px; height: calc(100dvh - 58px); width: min(292px,86vw); }
+  .workspace-sidebar.is-open { display: block; }
+  .workspace-scrim { inset: 58px 0 0; background: #0d203570; }
+  .workspace-content { min-height: calc(100dvh - 58px); padding: 13px 12px calc(76px + env(safe-area-inset-bottom)); }
+  .workspace-content .mobile-workflow-links { display: none !important; }
+  .mobile-shortcuts { background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .mobile-shortcuts a, .mobile-shortcuts button { border-radius: 0 !important; min-height: 54px; color: #53677b; }
+  .mobile-shortcuts .selected { background: #edf4fc; color: #174a80; }
+}
+@media (max-width: 560px) {
+  .workspace-header { height: 56px; }
+  .workspace-sidebar { top: 56px; height: calc(100dvh - 56px); }
+  .workspace-scrim { inset: 56px 0 0; }
+  .workspace-content { padding: 11px 10px calc(72px + env(safe-area-inset-bottom)); }
+  .workspace-content h1 { font-size: 23px !important; }
+  .workspace-content :where(.px-4, .px-5, .px-6) { padding-left: 12px; padding-right: 12px; }
+  .workspace-content :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea) { min-height: 44px; font-size: 16px; }
+  .workspace-content :where(button) { min-height: 42px; }
+  .workspace-content table[data-mobile-cards] tbody { gap: 7px; padding: 7px; }
+  .workspace-content table[data-mobile-cards] tbody tr { border: 1px solid var(--line); padding: 8px; }
+}

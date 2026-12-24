@@ -9,6 +9,7 @@ import { OrderProductPicker } from '@/components/OrderProductPicker';
 import { PhotoEvidencePicker } from '@/components/PhotoEvidencePicker';
 import { SearchSelect, FormSearchSelect } from '@/components/SearchSelect';
 import { ComplaintEvidenceGallery } from '@/components/ComplaintEvidenceGallery';
+import { WorkspaceFrame } from '@/components/WorkspaceFrame';
 
 type Complaint = {
   id: string; title: string; description: string; status: string; defect_code: string;
@@ -136,7 +137,7 @@ export default function ComplaintsPage() {
     setQr(payload.image);
   }
 
-  return <main className="mx-auto max-w-6xl space-y-6 p-4 pb-16 sm:p-8">
+  return <WorkspaceFrame><main className="mx-auto max-w-6xl space-y-6 p-4 pb-16 sm:p-8">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><Link href="/" className="text-sm text-blue-700 underline">← Dashboard</Link>
         <h1 className="mt-2 text-3xl font-bold text-slate-900">Quality complaints</h1>
@@ -226,5 +227,5 @@ export default function ComplaintsPage() {
         <img src={qr} alt="Complaint intake QR code" className="mx-auto h-64 w-64" />
         <p className="mt-2 text-xs">The scanner must sign in before submitting a complaint.</p>
         <button onClick={() => setQr(null)} className="mt-4 rounded-lg border px-4 py-2">Close</button></div></div>}
-  </main>;
+  </main></WorkspaceFrame>;
 }
