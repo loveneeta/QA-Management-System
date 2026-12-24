@@ -231,7 +231,7 @@ function OwnerPicker({ owners }: { owners: Row[] }) {
 }
 
 export default function Quality() {
-  const [tab,setTab]=useState<"capa"|"reports"|"types"|"patterns"|"integrations">("capa");
+  const [tab,setTab]=useState<"capa"|"reports"|"types"|"patterns"|"integrations">("reports");
   useEffect(()=>{
     const openAnalytics=()=>{if(window.location.hash==="#analytics")setTab("reports");};
     openAnalytics();
@@ -253,6 +253,7 @@ export default function Quality() {
         const r=await fetch("/api/quality?"+new URLSearchParams({kind:"capa",page:String(page),search}),{signal:controller.signal});
         const j=await r.json();if(!r.ok)throw new Error(j.error||"Could not load quality records.");
         setData(j);setError("");
+        if(!j.recurring)setTab(current=>current==="reports"?"capa":current);
       } catch(e){if(!controller.signal.aborted)setError(String(e));}
     },200);
     return()=>{clearTimeout(timer);controller.abort();};
