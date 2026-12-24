@@ -9,6 +9,7 @@ import { QualityReportJobs } from "@/components/QualityReportJobs";
 import { WorkspacePerformance } from "@/components/WorkspacePerformance";
 import { OrderProductPicker, type OrderProduct } from "@/components/OrderProductPicker";
 import { SearchSelect } from "@/components/SearchSelect";
+import { QualityOperationsMap } from "@/components/QualityOperationsMap";
 
 type Row = Record<string, string | number | null>;
 type Data = {
@@ -287,6 +288,7 @@ export default function Quality() {
         <p>Track corrective actions, review trends and manage defect types.</p></div>
       <Link href="/complaints" className={secondary}>Open complaints</Link>
     </header>
+    <QualityOperationsMap />
     <nav className="quality-tabs" aria-label="Quality sections">
       {([["capa","CAPA tickets"],["reports","Analytics"],["types","Defect types"],["patterns","Pattern review"],["integrations","Integrations"]] as const)
         .filter(([id])=>id==="capa"||(["patterns","integrations"].includes(id)?!!data?.manager:!!data?.recurring))
