@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { appPool } from "@/db";
+import { confirmSigner, recordSignature, SignatureError, signatureErrorBody } from "@/lib/auth/esignature";
 import { getProductionSigningKey } from "@/lib/security/envValidator";
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
+import { blockingChecks, runReadinessChecks, summarizeChecks } from "@/lib/security/readiness";
 
 function resolveActualCommitSha(): string {
   if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA;
@@ -35,91 +35,29 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { signerName, signerTitle, versionTag = "v1.0.0-PROD", notes = "", gatesOverride } = body;
+    const { signerName, signerTitle, versionTag = "v1.0.0-PROD", notes = "", password } = body;
 
     if (!signerName || !signerTitle) {
       return NextResponse.json({ error: "signerName and signerTitle are required" }, { status: 400 });
     }
 
+    const signer = await confirmSigner(
+      req,
+      { tenantId: session.user.tenantId, userId: session.user.userId, roleId: session.user.roleId },
+      typeof password === "string" ? password.slice(0, 200) : undefined
+    );
+
     // Cryptographic signing key retrieval (enforces min 32 chars and forbids hardcoded fallbacks)
     const signingKey = getProductionSigningKey();
 
-    // Verify critical system gates before authorizing release
-    const client = await appPool.connect();
-    let gatesVerified = false;
-    try {
-      // Gate 1: Live DB connection & latency check
-      const startCheck = Date.now();
-      await client.query("SELECT 1;");
-      const dbLatency = Date.now() - startCheck;
-      if (dbLatency > 1000) {
-        return NextResponse.json(
-          { error: "Release gate failure: PostgreSQL database latency exceeds acceptable SLA threshold" },
-          { status: 412 }
-        );
-      }
-
-      // Gate 2: Verify database schema tables integrity
-      const tableCheck = await client.query(
-        "SELECT count(*)::int as tbl_count FROM information_schema.tables WHERE table_schema = 'public';"
+    // Run the checks here and now. Nothing the browser says about them is used.
+    const readiness = await runReadinessChecks({ tenantId: session.user.tenantId, fresh: true });
+    const blocking = blockingChecks(readiness.checks);
+    if (blocking.length) {
+      return NextResponse.json(
+        { error: `Release not signed. ${blocking.map((c) => `${c.name}: ${c.detail}`).join(". ")}`, checks: readiness.checks },
+        { status: 412 }
       );
-      if (tableCheck.rows[0].tbl_count < 20) {
-        return NextResponse.json(
-          { error: "Release gate failure: Incomplete database schema detected" },
-          { status: 412 }
-        );
-      }
-
-      // Gate 3: Disaster Recovery Evidence Verification
-      const drManifestPath = path.join(process.cwd(), "backups", "dr_manifest.json");
-      if (!fs.existsSync(drManifestPath)) {
-        return NextResponse.json(
-          { error: "Release authorization blocked: Disaster recovery verification drill has not been executed." },
-          { status: 412 }
-        );
-      }
-      try {
-        const manifest = JSON.parse(fs.readFileSync(drManifestPath, "utf8"));
-        if (!manifest.success) {
-          return NextResponse.json(
-            { error: "Release authorization blocked: Disaster recovery drill reported failure." },
-            { status: 412 }
-          );
-        }
-      } catch {
-        return NextResponse.json(
-          { error: "Release authorization blocked: Invalid disaster recovery manifest." },
-          { status: 412 }
-        );
-      }
-
-      // Gate 4: Row-Level Security verification on critical tables
-      const rlsCheck = await client.query(`
-        SELECT count(*)::int as rls_count 
-        FROM pg_class c 
-        JOIN pg_namespace n ON n.oid = c.relnamespace 
-        WHERE n.nspname = 'public' 
-          AND c.relname IN ('companies', 'products', 'production_orders', 'qc_inspections', 'rework_orders', 'qc_evidence', 'audit_logs', 'qc_dispatch_clearances')
-          AND c.relrowsecurity = true;
-      `);
-      if (rlsCheck.rows[0].rls_count < 8) {
-        return NextResponse.json(
-          { error: "Release authorization blocked: Row-level security is not active across all critical tables." },
-          { status: 412 }
-        );
-      }
-
-      // Gate 5: Check override or fail flags if submitted
-      if (gatesOverride && gatesOverride.hasFailedGates) {
-        return NextResponse.json(
-          { error: "Release authorization blocked: Critical readiness gates failed" },
-          { status: 412 }
-        );
-      }
-
-      gatesVerified = true;
-    } finally {
-      client.release();
     }
 
     const timestamp = new Date().toISOString();
@@ -144,7 +82,9 @@ export async function POST(req: NextRequest) {
       notes,
       timestamp,
       environment: process.env.NODE_ENV || "production",
-      readinessCheck: gatesVerified ? "10/10_CRITERIA_VERIFIED" : "VERIFIED",
+      readinessCheck: summarizeChecks(readiness.checks),
+      checkedAt: readiness.checkedAt,
+      checks: readiness.checks,
     };
 
     const signature = crypto
@@ -171,6 +111,10 @@ export async function POST(req: NextRequest) {
         ]
       );
 
+      await recordSignature(auditClient, session.user.tenantId, signer, {
+        entityType: "system_release", entityId: releaseId, meaning: `Signed off release ${versionTag}`, reason: notes,
+      });
+
       await auditClient.query("COMMIT;");
     } catch (dbErr: any) {
       await auditClient.query("ROLLBACK;");
@@ -188,7 +132,10 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err: any) {
+    if (err instanceof SignatureError) {
+      return NextResponse.json(signatureErrorBody(err), { status: err.status });
+    }
     console.error("Error signing off production release:", err);
-    return NextResponse.json({ error: err.message || "Failed to process release sign-off" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to process release sign-off" }, { status: 500 });
   }
 }

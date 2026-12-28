@@ -21,6 +21,9 @@ export default function QCConfigPage() {
   const [busy,setBusy] = useState(false);
   const [revision,setRevision] = useState(0);
   const [adding,setAdding] = useState(false);
+  const [editing,setEditing] = useState<Template|null>(null);
+  const old=(k:string)=>editing?.[k]===null||editing?.[k]===undefined?'':String(editing[k]);
+  const edit=(t:Template,what:'photo'|'test')=>{setKind(what);setEditing(t);setAdding(true);window.scrollTo({top:0,behavior:'smooth'});};
 
   useEffect(() => {
     fetch('/api/qc/config?catalog=1').then(async r => {const v=await r.json();if(!r.ok)throw new Error(v.error);return v;})
@@ -53,7 +56,7 @@ export default function QCConfigPage() {
     try {
       const response=await fetch('/api/qc/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const result=await response.json();if(!response.ok)throw new Error(result.error||'Could not save configuration.');
-      setSuccess(`Version ${result.config.version} saved for ${base.code}.`);form.reset();setAdding(false);setRevision(v=>v+1);
+      setSuccess(`Version ${result.config.version} saved for ${base.code}.`);form.reset();setAdding(false);setEditing(null);setRevision(v=>v+1);
     } catch(e){setError(String(e));} finally{setBusy(false);}
   }
 
@@ -82,41 +85,41 @@ export default function QCConfigPage() {
       <div className="flex flex-wrap items-center justify-between gap-3"><div>
         <h2 className="text-lg font-semibold">Configuration editor</h2>
         <p className="text-sm text-slate-600">Add a version for the selected category and stage.</p></div>
-        <button type="button" disabled={!categoryId} onClick={()=>setAdding(!adding)}
+        <button type="button" disabled={!categoryId} onClick={()=>{setEditing(null);setAdding(!adding);}}
           className="rounded-lg bg-qa-navy px-4 py-2 font-semibold text-white disabled:opacity-50">{adding?'Close editor':'Add version'}</button></div>
       {adding&&<>
       <div className="mt-3 flex gap-2" role="group" aria-label="Configuration type">
-        <button type="button" aria-pressed={kind==='photo'} onClick={()=>setKind('photo')} className={`min-h-11 rounded-xl px-4 ${kind==='photo'?'bg-blue-700 text-white':'border'}`}>Photo view</button>
-        <button type="button" aria-pressed={kind==='test'} onClick={()=>setKind('test')} className={`min-h-11 rounded-xl px-4 ${kind==='test'?'bg-blue-700 text-white':'border'}`}>Test procedure</button>
+        <button type="button" aria-pressed={kind==='photo'} disabled={!!editing} onClick={()=>setKind('photo')} className={`min-h-11 rounded-xl px-4 ${kind==='photo'?'bg-blue-700 text-white':'border'}`}>Photo view</button>
+        <button type="button" aria-pressed={kind==='test'} disabled={!!editing} onClick={()=>setKind('test')} className={`min-h-11 rounded-xl px-4 ${kind==='test'?'bg-blue-700 text-white':'border'}`}>Test procedure</button>
       </div>
-      <form key={kind} onSubmit={save} className="mt-5 grid gap-4 sm:grid-cols-2">
-        <label className="text-sm font-medium">Code<input name="code" required maxLength={50} className={field} placeholder="Approved reference code" /></label>
+      <form key={kind+String(editing?.id||"")} onSubmit={save} className="mt-5 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-medium">Code<input name="code" defaultValue={old(kind==="photo"?"photo_code":"test_code")} readOnly={!!editing} required maxLength={50} className={field} placeholder="Approved reference code" /></label>
         {kind==='photo'?<>
-          <label className="text-sm font-medium">View label<input name="label" required className={field} /></label>
-          <label className="text-sm font-medium sm:col-span-2">Photo guidance<textarea name="guideText" required rows={3} className={field} /></label>
-          <label className="text-sm font-medium">Frame width ratio<input name="aspectWidth" type="number" min={1} max={100} required className={field} /></label>
-          <label className="text-sm font-medium">Frame height ratio<input name="aspectHeight" type="number" min={1} max={100} required className={field} /></label>
-          <label className="flex items-center gap-2 text-sm"><input name="active" type="checkbox" defaultChecked />Active</label>
+          <label className="text-sm font-medium">View label<input name="label" defaultValue={old("label")} required className={field} /></label>
+          <label className="text-sm font-medium sm:col-span-2">Photo guidance<textarea name="guideText" defaultValue={old("guide_text")} required rows={3} className={field} /></label>
+          <label className="text-sm font-medium">Frame width ratio<input name="aspectWidth" defaultValue={old("aspect_width")} type="number" min={1} max={100} required className={field} /></label>
+          <label className="text-sm font-medium">Frame height ratio<input name="aspectHeight" defaultValue={old("aspect_height")} type="number" min={1} max={100} required className={field} /></label>
+          <label className="flex items-center gap-2 text-sm"><input name="active" type="checkbox" defaultChecked={editing?!!editing.active:true} />Active</label>
         </>:<>
-          <label className="text-sm font-medium">Title<input name="title" required className={field} /></label>
-          <label className="text-sm font-medium sm:col-span-2">Method<textarea name="method" required rows={3} className={field} /></label>
-          <label className="text-sm font-medium">Equipment<input name="equipment" className={field} /></label>
-          <label className="text-sm font-medium">Unit<input name="unit" className={field} /></label>
-          <label className="text-sm font-medium">Minimum (optional)<input name="minValue" type="number" step="any" className={field} /></label>
-          <label className="text-sm font-medium">Maximum (optional)<input name="maxValue" type="number" step="any" className={field} /></label>
-          <label className="text-sm font-medium sm:col-span-2">Acceptance criteria<textarea name="acceptanceCriteria" required rows={3} className={field} /></label>
-          <label className="flex items-center gap-2 text-sm"><input name="published" type="checkbox" />Publish for inspectors</label>
+          <label className="text-sm font-medium">Title<input name="title" defaultValue={old("title")} required className={field} /></label>
+          <label className="text-sm font-medium sm:col-span-2">Method<textarea name="method" defaultValue={old("method")} required rows={3} className={field} /></label>
+          <label className="text-sm font-medium">Equipment<input name="equipment" defaultValue={old("equipment")} className={field} /></label>
+          <label className="text-sm font-medium">Unit<input name="unit" defaultValue={old("unit")} className={field} /></label>
+          <label className="text-sm font-medium">Minimum (optional)<input name="minValue" defaultValue={old("min_value")} type="number" step="any" className={field} /></label>
+          <label className="text-sm font-medium">Maximum (optional)<input name="maxValue" defaultValue={old("max_value")} type="number" step="any" className={field} /></label>
+          <label className="text-sm font-medium sm:col-span-2">Acceptance criteria<textarea name="acceptanceCriteria" defaultValue={old("acceptance_criteria")} required rows={3} className={field} /></label>
+          <label className="flex items-center gap-2 text-sm"><input name="published" type="checkbox" defaultChecked={!!editing?.published} />Publish for inspectors</label>
         </>}
-        <label className="flex items-center gap-2 text-sm"><input name="required" type="checkbox" />Required before submission</label>
+        <label className="flex items-center gap-2 text-sm"><input name="required" type="checkbox" defaultChecked={!!editing?.required} />Required before submission</label>
         <button disabled={busy||!categoryId} className="min-h-12 rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white disabled:opacity-50 sm:col-span-2">{busy?'Saving…':'Save new version'}</button>
       </form>
       </>}
     </section>
     <section className="grid gap-4 md:grid-cols-2"><div className="rounded-2xl border bg-white p-4 sm:p-6"><h2 className="text-lg font-semibold">Photo views</h2>
-      <div className="mt-3 space-y-2">{templates.photos.map(t=><article key={String(t.id)} className="rounded-xl border p-3 text-sm"><strong>{String(t.label)}</strong> · v{String(t.version)}<p className="text-slate-600">{String(t.photo_code)} · {t.required?'Required':'Optional'} · {t.active?'Active':'Inactive'}</p><p>{String(t.guide_text)}</p></article>)}
+      <div className="mt-3 space-y-2">{templates.photos.map(t=><article key={String(t.id)} className="rounded-xl border p-3 text-sm"><strong>{String(t.label)}</strong> · v{String(t.version)} <button type="button" className="link" onClick={()=>edit(t,"photo")}>Edit</button><p className="text-slate-600">{String(t.photo_code)} · {t.required?'Required':'Optional'} · {t.active?'Active':'Inactive'}</p><p>{String(t.guide_text)}</p></article>)}
         {!templates.photos.length&&<p className="text-sm text-slate-500">No photo views configured.</p>}</div></div>
       <div className="rounded-2xl border bg-white p-4 sm:p-6"><h2 className="text-lg font-semibold">Test procedures</h2>
-      <div className="mt-3 space-y-2">{templates.tests.map(t=><article key={String(t.id)} className="rounded-xl border p-3 text-sm"><strong>{String(t.title)}</strong> · v{String(t.version)}<p className="text-slate-600">{String(t.test_code)} · {t.required?'Required':'Optional'} · {t.published?'Published':'Draft'}</p><p>{String(t.acceptance_criteria)}</p></article>)}
+      <div className="mt-3 space-y-2">{templates.tests.map(t=><article key={String(t.id)} className="rounded-xl border p-3 text-sm"><strong>{String(t.title)}</strong> · v{String(t.version)} <button type="button" className="link" onClick={()=>edit(t,"test")}>Edit</button><p className="text-slate-600">{String(t.test_code)} · {t.required?'Required':'Optional'} · {t.published?'Published':'Draft'}</p><p>{String(t.acceptance_criteria)}</p></article>)}
         {!templates.tests.length&&<p className="text-sm text-slate-500">No tests configured.</p>}</div></div></section>
     </>}
   </main>;

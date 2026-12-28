@@ -4,6 +4,7 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
 import { withTenantContext } from "@/db";
 import { recordAuditEvent } from "@/lib/audit";
+import { confirmSigner, recordSignature, SignatureError, signatureErrorBody } from "@/lib/auth/esignature";
 
 const requestSchema = z.object({
   action: z.literal("request"),
@@ -21,6 +22,7 @@ const decideSchema = z.object({
   amendmentId: z.string().uuid(),
   decision: z.enum(["approved", "rejected"]),
   decisionNotes: z.string().trim().min(3).max(2000),
+  password: z.string().max(200).optional(),
 });
 
 const amendmentInputSchema = z.discriminatedUnion("action", [requestSchema, decideSchema]);
@@ -128,7 +130,7 @@ export async function POST(
           const inspRes = await client.query(
             `SELECT id, inspection_number, stage, status, inspected_quantity,
                     accepted_quantity, rework_quantity, rejected_quantity, notes,
-                    inspector_id, approved_by, approved_at, submitted_at
+                    inspector_id, approved_by, approved_at, submitted_at, quality_requirements ? 'acceptance' AS sampled
              FROM qc_inspections
              WHERE tenant_id = $1 AND id = $2
              FOR UPDATE`,
@@ -147,6 +149,8 @@ export async function POST(
           const nextAcc = prop.acceptedQuantity ?? insp.accepted_quantity;
           const nextRwk = prop.reworkQuantity ?? insp.rework_quantity;
           const nextRej = prop.rejectedQuantity ?? insp.rejected_quantity;
+          if (insp.sampled && (nextAcc !== insp.accepted_quantity || nextRwk !== insp.rework_quantity || nextRej !== insp.rejected_quantity))
+            throw new AmendmentError("The counts of a lot sample decide the whole lot, so they cannot be amended. Record a new Final QC instead.", 409);
           if (nextAcc + nextRwk + nextRej !== insp.inspected_quantity) {
             throw new AmendmentError(
               `Proposed quantities (${nextAcc} + ${nextRwk} + ${nextRej}) must equal inspected quantity (${insp.inspected_quantity}).`,
@@ -235,6 +239,8 @@ export async function POST(
         );
       }
 
+      const signature = await confirmSigner(req, { tenantId, userId: session.user.userId, roleId: session.user.roleId }, input.password);
+
       const decided = await withTenantContext(
         { tenantId, userId: session.user.userId, isSuperAdmin: session.user.isSuperAdmin },
         async (client) => {
@@ -278,6 +284,11 @@ export async function POST(
              RETURNING *`,
             [input.decision, session.user.userId, input.decisionNotes, tenantId, amendment.id]
           );
+          await recordSignature(client, tenantId, signature, {
+            entityType: "qc_inspection_amendment", entityId: amendment.id,
+            meaning: input.decision === "approved" ? "Approved the inspection amendment" : "Rejected the inspection amendment",
+            reason: input.decisionNotes,
+          });
           return updRes.rows[0];
         }
       );
@@ -301,6 +312,9 @@ export async function POST(
       return NextResponse.json({ success: true, amendment: decided });
     }
   } catch (err) {
+    if (err instanceof SignatureError) {
+      return NextResponse.json(signatureErrorBody(err), { status: err.status });
+    }
     if (err instanceof AmendmentError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

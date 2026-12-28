@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
+import { assignedInspectionScope } from "@/lib/auth/inspection-scope";
 import { withTenantContext } from "@/db";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +18,12 @@ export async function GET(req: NextRequest) {
   }
 
   // BUG-007 FIX: Enforce RBAC so EMPLOYEE_REPORTER / INTEGRATION_SERVICE cannot read tenant-wide QC alerts
-  const canViewAlerts =
+  const canViewAll =
     session.user.isSuperAdmin ||
     hasPermission(session.user.roleId, "qc:read_all") ||
-    hasPermission(session.user.roleId, "qc:read_assigned") ||
     hasPermission(session.user.roleId, "reports:read_all") ||
     hasPermission(session.user.roleId, "reports:view_all");
+  const canViewAlerts = canViewAll || hasPermission(session.user.roleId, "qc:read_assigned");
 
   if (!canViewAlerts) {
     return NextResponse.json(
@@ -33,6 +34,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const tenantId = session.user.tenantId;
+    const scopeClause = canViewAll ? "true" : assignedInspectionScope(session.user.roleId, 2, "i");
+    const scopedParams = canViewAll ? [tenantId] : [tenantId, session.user.userId];
     const alerts = await withTenantContext(
       {
         tenantId,
@@ -49,9 +52,10 @@ export async function GET(req: NextRequest) {
            JOIN products p ON p.id = i.product_id AND p.tenant_id = i.tenant_id
            JOIN production_orders o ON o.id = i.order_id AND o.tenant_id = i.tenant_id
            WHERE i.tenant_id = $1 AND i.status IN ('submitted', 'under_review')
+             AND (${scopeClause})
            ORDER BY i.created_at DESC
            LIMIT 10`,
-          [tenantId]
+          scopedParams
         );
 
         const criticalDefectsRes = await client.query(
@@ -63,9 +67,10 @@ export async function GET(req: NextRequest) {
            JOIN qc_inspections i ON i.id = d.inspection_id AND i.tenant_id = d.tenant_id
            JOIN products p ON p.id = i.product_id AND p.tenant_id = d.tenant_id
            WHERE d.tenant_id = $1 AND d.severity IN ('critical', 'major')
+             AND (${scopeClause})
            ORDER BY d.created_at DESC
            LIMIT 10`,
-          [tenantId]
+          scopedParams
         );
 
         const rejectionsRes = await client.query(
@@ -74,12 +79,14 @@ export async function GET(req: NextRequest) {
                   p.sku AS product_sku,
                   o.order_number
            FROM qc_rejections r
+           JOIN qc_inspections i ON i.id = r.inspection_id AND i.tenant_id = r.tenant_id
            JOIN products p ON p.id = r.product_id AND p.tenant_id = r.tenant_id
            JOIN production_orders o ON o.id = r.order_id AND o.tenant_id = r.tenant_id
            WHERE r.tenant_id = $1 AND r.disposition_status = 'pending_disposition'
+             AND (${scopeClause})
            ORDER BY r.created_at DESC
            LIMIT 10`,
-          [tenantId]
+          scopedParams
         );
 
         const reworkRes = await client.query(
@@ -88,12 +95,14 @@ export async function GET(req: NextRequest) {
                   p.sku AS product_sku,
                   o.order_number
            FROM rework_orders rw
+           JOIN qc_inspections i ON i.id = rw.original_inspection_id AND i.tenant_id = rw.tenant_id
            JOIN products p ON p.id = rw.product_id AND p.tenant_id = rw.tenant_id
            JOIN production_orders o ON o.id = rw.order_id AND o.tenant_id = rw.tenant_id
-           WHERE rw.tenant_id = $1 AND rw.rework_status IN ('pending', 'in_progress')
-           ORDER BY rw.target_completion_date ASC
+           WHERE rw.tenant_id = $1 AND rw.rework_status IN ('open', 'assigned', 'in_progress', 'reinspection_failed')
+             AND (${canViewAll ? "true" : `rw.assigned_to_user_id = $2 OR (${scopeClause})`})
+           ORDER BY rw.target_completion_date ASC NULLS LAST
            LIMIT 10`,
-          [tenantId]
+          scopedParams
         );
 
         const summary = {

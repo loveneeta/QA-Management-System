@@ -13,11 +13,10 @@ export async function GET(req: NextRequest) {
   if (!s?.user.tenantId) return NextResponse.json({error:"Unauthorized"},{status:401});
   if (!hasPermission(s.user.roleId,"qc:manage_templates")) return NextResponse.json({error:"Forbidden"},{status:403});
   return withTenantContext({tenantId:s.user.tenantId,userId:s.user.userId,isSuperAdmin:s.user.isSuperAdmin}, async c => {
-    const [categories,products,versions] = await Promise.all([
-      c.query("SELECT id,name,code FROM product_categories WHERE tenant_id=$1 ORDER BY name",[s.user.tenantId]),
-      c.query("SELECT id,sku,name,category_id FROM products WHERE tenant_id=$1 ORDER BY name",[s.user.tenantId]),
-      c.query("SELECT * FROM qc_checklist_versions WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC",[s.user.tenantId]),
-    ]);
+    const categories = await c.query("SELECT id,name,code FROM product_categories WHERE tenant_id=$1 ORDER BY name",[s.user.tenantId]);
+    const products = await c.query(`SELECT id,sku,name,category_id FROM products WHERE tenant_id=$1
+      AND id IN (SELECT product_id FROM qc_checklist_versions WHERE tenant_id=$1) ORDER BY name`,[s.user.tenantId]);
+    const versions = await c.query("SELECT * FROM qc_checklist_versions WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC",[s.user.tenantId]);
     return NextResponse.json({categories:categories.rows,products:products.rows,versions:versions.rows},
       {headers:{"Cache-Control":"private, no-store"}});
   });

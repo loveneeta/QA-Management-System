@@ -1,10 +1,13 @@
+import { NOT_READY } from "@/lib/operations/ready";
+import { scopeReady } from "@/lib/scope/ready";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext, adminPool } from "@/db";
-import { hashPassword } from "@/lib/auth/password";
+import { hashPassword, passwordProblem } from "@/lib/auth/password";
 import { recordAuditEvent } from "@/lib/audit";
-import { hasPermission, ROLE_DEFINITIONS, RoleId } from "@/lib/auth/roles";
+import { addMember, MemberError } from "@/lib/auth/add-member";
+import { hasPermission, ROLE_DEFINITIONS, RoleId, NOT_FOR_PEOPLE } from "@/lib/auth/roles";
 
 const createUserSchema = z.object({
   email: z.string().email(),
@@ -103,8 +106,11 @@ export async function POST(req: NextRequest) {
   if (!ROLE_DEFINITIONS[roleId as RoleId]) {
     return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
   }
+  if (roleId && NOT_FOR_PEOPLE.includes(roleId)) return NextResponse.json({ error: "This role is for connected software, not for people." }, { status: 400 });
 
-  const passwordHash = await hashPassword(initialPassword);
+  if (roleId === "PRODUCTION_STAFF" && !(await scopeReady(adminPool))) return NextResponse.json({ error: NOT_READY }, { status: 409 });
+  const problem = passwordProblem(initialPassword, email);
+  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
   const adminClient = await adminPool.connect();
   let createdUser: { id: string; email: string; fullName: string; roleId: string } | null = null;
@@ -112,80 +118,13 @@ export async function POST(req: NextRequest) {
   try {
     await adminClient.query("BEGIN;");
     await adminClient.query("SELECT set_config('app.is_super_admin', 'true', true);");
-    if (floorIds?.length) {
-      const valid = await adminClient.query(
-        "SELECT id FROM factory_floors WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status='active'",
-        [session.user.tenantId, [...new Set(floorIds)]]
-      );
-      if (valid.rowCount !== new Set(floorIds).size) {
-        await adminClient.query("ROLLBACK;");
-        return NextResponse.json({ error: "Choose active floors in this company." }, { status: 400 });
-      }
-    }
-
-    // Check if user already exists
-    let userId: string;
-    const existingUser = await adminClient.query(
-      `SELECT id FROM users WHERE LOWER(email) = LOWER($1)`,
-      [email]
-    );
-
-    if (existingUser.rows.length > 0) {
-      userId = existingUser.rows[0].id;
-    } else {
-      // Create user
-      const userRes = await adminClient.query(
-        `INSERT INTO users (email, password_hash, full_name, phone, status)
-         VALUES (LOWER($1), $2, $3, $4, 'active')
-         RETURNING id`,
-        [email, passwordHash, fullName, phone || null]
-      );
-      userId = userRes.rows[0].id;
-    }
-
-    // Check existing membership in this company
-    const existingMem = await adminClient.query(
-      `SELECT id, status FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2`,
-      [session.user.tenantId, userId]
-    );
-
-    if (existingMem.rows.length > 0) {
-      if (existingMem.rows[0].status === "active") {
-        await adminClient.query("ROLLBACK;");
-        return NextResponse.json({ error: "User is already an active member of this company." }, { status: 409 });
-      } else {
-        // Reactivate membership
-        await adminClient.query(
-          `UPDATE tenant_memberships SET role_id = $1, status = 'active', updated_at = NOW()
-           WHERE tenant_id = $2 AND user_id = $3`,
-          [roleId, session.user.tenantId, userId]
-        );
-      }
-    } else {
-      // Create membership
-      await adminClient.query(
-        `INSERT INTO tenant_memberships (tenant_id, user_id, role_id, status)
-         VALUES ($1, $2, $3, 'active')`,
-        [session.user.tenantId, userId, roleId]
-      );
-    }
-
-    // Assign factory floors if provided
-    if (floorIds && floorIds.length > 0) {
-      for (const floorId of floorIds) {
-        await adminClient.query(
-          `INSERT INTO user_floor_assignments (tenant_id, user_id, floor_id)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (tenant_id, user_id, floor_id) DO NOTHING`,
-          [session.user.tenantId, userId, floorId]
-        );
-      }
-    }
+    const userId = await addMember(adminClient, session.user.tenantId, { email, fullName, phone, roleId, floorIds, passwordHash: () => hashPassword(initialPassword) }, session.user.isSuperAdmin);
 
     await adminClient.query("COMMIT;");
     createdUser = { id: userId, email, fullName, roleId };
   } catch (err) {
     try { await adminClient.query("ROLLBACK;"); } catch { /* ignore */ }
+    if (err instanceof MemberError) return NextResponse.json({ error: err.message }, { status: err.status });
     throw err;
   } finally {
     adminClient.release();

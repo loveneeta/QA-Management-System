@@ -18,7 +18,8 @@ async function main() {
     await applyCanonicalSchema(client);
 
     const isProd = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
-    const allowDemoSeed = process.env.SEED_DEMO_DATA === "true" || !isProd;
+    // Demo tenants and orders are opt-in in every environment, including local development.
+    const allowDemoSeed = process.env.SEED_DEMO_DATA === "true";
 
     if (allowDemoSeed) {
       console.log("2. Seeding Development/Demo Companies and Accounts...");

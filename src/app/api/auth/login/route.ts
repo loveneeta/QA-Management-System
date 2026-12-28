@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { adminPool } from "@/db";
-import { verifyPassword } from "@/lib/auth/password";
-import { createSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { spendPasswordTime, verifyPassword } from "@/lib/auth/password";
+import { createSession, sessionDigest, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { verifyMfaToken, hashRecoveryCode } from "@/lib/auth/mfa";
 import { rateLimiter } from "@/lib/security/rateLimiter";
 import { recordAuditEvent } from "@/lib/audit";
@@ -47,15 +47,32 @@ export async function POST(req: NextRequest) {
   const { email, password, mfaCode, recoveryCode } = parsed.data;
   const normalizedEmail = email.toLowerCase();
 
+  // Connect before counting the attempt: while the database is waking up no password is checked,
+  // so the client's automatic retries must not use up the login limit.
+  let client;
+  try {
+    client = await adminPool.connect();
+  } catch (connErr) {
+    console.error("Login database connection failure:", connErr);
+    return NextResponse.json(
+      { error: "Database connectivity error. Authentication service is currently unavailable.", retryable: true },
+      { status: 503 }
+    );
+  }
+
   // BUG-008 FIX: Shared atomic PostgreSQL-backed rate limiter (persists across instances)
   const windowMs = (parseInt(process.env.RATE_LIMIT_LOGIN_WINDOW_SECONDS || "60", 10) || 60) * 1000;
   const maxPerEmailIp = parseInt(process.env.RATE_LIMIT_LOGIN_MAX || "5", 10) || 5;
-  const emailLimit = await rateLimiter.check(`login:${ip}:${normalizedEmail}`, {
+  const perAddress = await rateLimiter.check(`login:${ip}:${normalizedEmail}`, {
     windowMs,
     max: maxPerEmailIp,
   });
+  // The address can be changed or faked, so the account has its own, looser limit as well.
+  const perAccount = perAddress.allowed ? await rateLimiter.check(`login-account:${normalizedEmail}`, { windowMs: 15 * 60 * 1000, max: 30 }) : perAddress;
+  const emailLimit = perAccount;
 
   if (!emailLimit.allowed) {
+    client.release();
     await recordAuditEvent({
       action: "AUTH_LOGIN_RATE_LIMITED",
       entityType: "user",
@@ -73,17 +90,6 @@ export async function POST(req: NextRequest) {
     void rateLimiter.cleanupExpired();
   }
 
-  let client;
-  try {
-    client = await adminPool.connect();
-  } catch (connErr) {
-    console.error("Login database connection failure:", connErr);
-    return NextResponse.json(
-      { error: "Database connectivity error. Authentication service is currently unavailable." },
-      { status: 503 }
-    );
-  }
-
   try {
     await client.query("BEGIN;");
     await client.query("SELECT set_config('app.is_super_admin', 'true', true);");
@@ -96,6 +102,8 @@ export async function POST(req: NextRequest) {
 
     if (userRes.rows.length === 0) {
       await client.query("ROLLBACK;");
+      // Take as long as a real check, so the answer time does not tell which emails have accounts.
+      await spendPasswordTime(password);
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
@@ -191,6 +199,7 @@ export async function POST(req: NextRequest) {
 
     // Clear per-user login rate limit bucket on successful login
     await rateLimiter.reset(`login:${ip}:${normalizedEmail}`).catch(() => {});
+    await rateLimiter.reset(`login-account:${normalizedEmail}`).catch(() => {});
 
     const session = await createSession({
       userId: user.id,
@@ -206,7 +215,7 @@ export async function POST(req: NextRequest) {
       actorRole: activeRoleId,
       action: usedRecoveryCode ? "AUTH_LOGIN_SUCCESS_RECOVERY_CODE" : "AUTH_LOGIN_SUCCESS",
       entityType: "session",
-      entityId: session.sessionId,
+      entityId: sessionDigest(session.sessionId),
       ipAddress: ip,
     });
 
@@ -216,11 +225,13 @@ export async function POST(req: NextRequest) {
       ...(usedRecoveryCode ? { recoveryCodeUsed: true } : {}),
     });
 
+    const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const isHttps = forwardedProto === "https" || req.nextUrl.protocol === "https:";
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
       value: session.sessionId,
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production" && req.nextUrl.protocol === "https:",
+      secure: process.env.NODE_ENV === "production" && isHttps,
       sameSite: "lax",
       path: "/",
       maxAge: 60 * 60 * 12,

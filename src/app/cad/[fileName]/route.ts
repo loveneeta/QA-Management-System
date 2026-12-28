@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
 import { withTenantContext } from "@/db";
@@ -77,7 +78,17 @@ export async function GET(
   if (drawingData.metadata && typeof drawingData.metadata === "object") {
     const meta = drawingData.metadata as Record<string, unknown>;
     if (typeof meta.fileBase64 === "string" && meta.fileBase64.length > 0) {
-      fileBuffer = Buffer.from(meta.fileBase64, "base64");
+      const candidate = Buffer.from(meta.fileBase64, "base64");
+      if (drawingData.sha256_checksum) {
+        const actualHash = crypto.createHash("sha256").update(candidate).digest("hex");
+        if (actualHash !== drawingData.sha256_checksum) {
+          return NextResponse.json(
+            { error: "CAD drawing integrity failure: SHA-256 checksum mismatch." },
+            { status: 500 }
+          );
+        }
+      }
+      fileBuffer = candidate;
     }
   }
 

@@ -1,8 +1,11 @@
+import { readLogo } from "@/lib/company/logo";
+import { storageLeft } from "@/lib/company/storage";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
+import { REPAIR_PHOTO_STATUSES } from "@/lib/auth/inspection-scope";
 import { recordAuditEvent } from "@/lib/audit";
 import { processAndSaveEvidence, EvidenceValidationError } from "@/lib/evidence";
 import { deleteTenantFile } from "@/lib/storage";
@@ -38,8 +41,10 @@ export async function POST(req: NextRequest) {
 
   const tenantId = session.user.tenantId;
 
-  // RBAC: Requires evidence:capture
-  if (!hasPermission(session.user.roleId, "evidence:capture") && !session.user.isSuperAdmin) {
+  // QA staff capture evidence. Whoever is assigned a repair may add photos of the finished work, and nothing else.
+  const canCapture = session.user.isSuperAdmin || hasPermission(session.user.roleId, "evidence:capture");
+  const repairOnly = !canCapture && hasPermission(session.user.roleId, "rework:update_assigned");
+  if (!canCapture && !repairOnly) {
     return NextResponse.json(
       { error: "Forbidden: You lack permission to capture or upload QC evidence." },
       { status: 403 }
@@ -72,6 +77,10 @@ export async function POST(req: NextRequest) {
     deviceCapturedAt: clientDeviceTime,
     cameraMetadata,
   } = parsed.data;
+
+  if (repairOnly && (evidenceType !== "rework_after" || !reworkOrderId)) {
+    return NextResponse.json({ error: "You can only add after-repair photos to repairs assigned to you." }, { status: 403 });
+  }
 
   const deviceCapturedAt = clientDeviceTime || new Date().toISOString();
 
@@ -108,7 +117,23 @@ export async function POST(req: NextRequest) {
         "SELECT 1 FROM qc_inspection_items WHERE tenant_id=$1 AND inspection_id=$2 AND id=$3",
         [tenantId,inspectionId,inspectionItemId]
       )).rowCount) return { error:"Inspection item does not belong to this inspection.", status:400 };
-      const canUploadAll = ["QA_MANAGER", "COMPANY_ADMIN"].includes(session.user.roleId);
+      if (repairOnly) {
+        // Locked, so the repair cannot be reassigned or sent to reinspection while the photo is being saved.
+        const repair = (await client.query(
+          "SELECT assigned_to_user_id,rework_status,piece_number,defect_id FROM rework_orders WHERE tenant_id=$1 AND id=$2 AND original_inspection_id=$3 FOR UPDATE",
+          [tenantId, reworkOrderId, inspectionId]
+        )).rows[0];
+        if (!repair || repair.assigned_to_user_id !== session.user.userId) {
+          return { error: "You can only add after-repair photos to repairs assigned to you.", status: 403 };
+        }
+        if (!REPAIR_PHOTO_STATUSES.includes(repair.rework_status)) {
+          return { error: "Start the repair before adding a photo. Photos close once reinspection begins.", status: 409 };
+        }
+        if ((pieceNumber ?? null) !== repair.piece_number || (defectId && defectId !== repair.defect_id) || inspectionItemId) {
+          return { error: "This photo does not match the piece being repaired.", status: 400 };
+        }
+      }
+      const canUploadAll = repairOnly || ["QA_MANAGER", "COMPANY_ADMIN"].includes(session.user.roleId);
       if (!canUploadAll && insp.inspector_id !== session.user.userId) {
         return { error: "This inspection is not assigned to you.", status: 403 };
       }
@@ -118,7 +143,8 @@ export async function POST(req: NextRequest) {
       }
       if (photoCategory) {
         if (insp.quality_requirements) {
-          if (!insp.quality_requirements.photos.some((photo: {photo_code:string}) => photo.photo_code === photoCategory)) {
+          if (!insp.quality_requirements.photos.some((photo: {photo_code:string}) => photo.photo_code === photoCategory)
+            && !["front","back","left","right","detail"].includes(photoCategory)) {
             return { error: "Photo category is not part of this inspection’s saved requirements.", status: 400 };
           }
         } else {
@@ -158,6 +184,10 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const room = await storageLeft(client, tenantId);
+      if (room !== null && room < originalImageBase64.length * 0.75)
+        return { error: "Your company's photo storage is full. Ask the platform administrator for more space.", status: 507 };
+
       // 4. Validate, decode, hash, watermark server-side, generate WebP derivatives & persist
       let stored;
       try {
@@ -181,6 +211,8 @@ export async function POST(req: NextRequest) {
           sku: insp.sku,
           inspectionNumber: insp.inspection_number,
           inspectorName: session.user.fullName,
+          stage: insp.stage,
+          companyLogo: await readLogo(tenantId),
           defectCode,
           cameraMetadata,
         });

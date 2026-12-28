@@ -20,6 +20,7 @@ export const complaintInput = z.object({
   order: z.string().trim().min(1).max(100),
   defectCode: z.string().trim().min(1).max(50),
   photos: z.array(z.string().min(20)).min(1).max(5),
+  photoMetadata: z.array(z.object({capturedAt:z.string().datetime(),source:z.enum(["live_camera","file_picker"])})).max(5).optional(),
 });
 export type ComplaintInput = z.infer<typeof complaintInput>;
 
@@ -137,14 +138,15 @@ export async function createComplaint(actor: Actor, input: ComplaintInput, sourc
       await client.query(
         `INSERT INTO quality_case_events(tenant_id,case_id,actor_id,action,details)
          VALUES($1,$2,$3,'create',$4)`,
-        [tenantId, row.id, userId, JSON.stringify({ source, defectCode: body.defectCode, photoCount: photos.length })]
+        [tenantId, row.id, userId, JSON.stringify({ source, defectCode: body.defectCode,
+          photoCount: photos.length, photoMetadata: body.photoMetadata || [] })]
       );
       await client.query(
         `INSERT INTO quality_notifications(tenant_id,user_id,case_id,kind,message,dedupe_key)
          SELECT $1,m.user_id,$2,'complaint_created',$3,$4 FROM tenant_memberships m
-         WHERE m.tenant_id=$1 AND m.status='active' AND m.role_id='QA_MANAGER'
+         WHERE m.tenant_id=$1 AND m.status='active' AND m.role_id='QA_MANAGER' AND m.user_id<>$5
          ON CONFLICT(tenant_id,user_id,dedupe_key) DO NOTHING`,
-        [tenantId, row.id, `New complaint: ${body.title}`, `complaint:${row.id}:created`]
+        [tenantId, row.id, `New complaint: ${body.title}`, `complaint:${row.id}:created`, userId]
       );
       return { id: row.id as string, status: row.status as string, createdAt: row.created_at as Date, photoCount: photos.length };
     });

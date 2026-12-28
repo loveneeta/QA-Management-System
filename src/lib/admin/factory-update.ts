@@ -10,6 +10,7 @@ const schema = z.object({
   code: z.string().trim().min(2).max(50),
   description: z.string().trim().max(500).optional(),
   floorId: z.string().uuid().optional(),
+  status: z.enum(["active", "inactive"]).optional(),
 });
 
 export async function updateFactoryRecord(req: NextRequest, id: string, kind: "floor" | "department") {
@@ -28,13 +29,15 @@ export async function updateFactoryRecord(req: NextRequest, id: string, kind: "f
       if (kind === "department" && (!b.floorId || !(await c.query(
         "SELECT id FROM factory_floors WHERE tenant_id=$1 AND id=$2 AND status='active'", [u.tenantId, b.floorId]
       )).rowCount)) return { invalidFloor: true };
+      if (kind === "floor" && b.status === "inactive" && (await c.query("SELECT 1 FROM qc_inspections WHERE tenant_id=$1 AND floor_id=$2 AND status IN ('draft','in_progress','submitted','under_review') LIMIT 1", [u.tenantId, id])).rowCount) return { busy: true };
       const r = kind === "floor"
-        ? await c.query("UPDATE factory_floors SET name=$3,code=$4,description=$5 WHERE tenant_id=$1 AND id=$2 RETURNING *",
-          [u.tenantId,id,b.name,b.code.toUpperCase(),b.description || null])
+        ? await c.query("UPDATE factory_floors SET name=$3,code=$4,description=$5,status=coalesce($6,status) WHERE tenant_id=$1 AND id=$2 RETURNING *",
+          [u.tenantId,id,b.name,b.code.toUpperCase(),b.description || null,b.status || null])
         : await c.query("UPDATE factory_departments SET name=$3,code=$4,description=$5,floor_id=$6 WHERE tenant_id=$1 AND id=$2 RETURNING *",
           [u.tenantId,id,b.name,b.code.toUpperCase(),b.description || null,b.floorId]);
       return { row: r.rows[0] };
     });
+    if (result.busy) return NextResponse.json({ error: "This floor still has open inspections. Finish them first." }, { status: 409 });
     if (result.invalidFloor) return NextResponse.json({ error: "Choose an active floor in this company." }, { status: 400 });
     if (!result.row) return NextResponse.json({ error: "Record not found." }, { status: 404 });
     await recordAuditEvent({ tenantId:u.tenantId!, userId:u.userId, actorRole:u.roleId,

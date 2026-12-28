@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 
 export type SearchOption = { value: string; label: string; keywords?: string };
+const NONE: SearchOption[] = [];
 export function FormSearchSelect({ label, name, options, required = false }: {
   label: string; name: string; options: SearchOption[]; required?: boolean;
 }) {
@@ -11,9 +12,10 @@ export function FormSearchSelect({ label, name, options, required = false }: {
   return <SearchSelect label={label} name={name} options={options} required={required} value={value} onChange={setValue}/>;
 }
 
-export function SearchSelect({ label, value, onChange, options, required = false, disabled = false, name,
+/** Pass `options` for a short list, or `load` to search a long one on the server as the person types. */
+export function SearchSelect({ label, value, onChange, options = NONE, load, required = false, disabled = false, name,
   placeholder = "Search by name or code" }: {
-  label: string; value: string; onChange: (value: string) => void; options: SearchOption[];
+  label: string; value: string; onChange: (value: string) => void; options?: SearchOption[]; load?: (query: string) => Promise<SearchOption[]>;
   required?: boolean; disabled?: boolean; placeholder?: string; name?: string;
 }) {
   const id = useId();
@@ -21,14 +23,25 @@ export function SearchSelect({ label, value, onChange, options, required = false
   const [query, setQuery] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [found, setFound] = useState<SearchOption[] | null>(null);
+  const [picked, setPicked] = useState<SearchOption | null>(null);
+  const [failed, setFailed] = useState(false);
+  const loader = useRef(load); loader.current = load;
+  const remote = !!load;
+  useEffect(() => {
+    if (!remote || !open) return;
+    let live = true;
+    const timer = setTimeout(() => { loader.current!((query || "").trim()).then((rows) => { if (live) { setFound(rows); setFailed(false); setActive(0); } }).catch(() => { if (live) { setFound([]); setFailed(true); } }); }, query ? 250 : 0);
+    return () => { live = false; clearTimeout(timer); };
+  }, [remote, open, query]);
   const words = (query || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const matches = options.filter(o => words.every(w => (o.label + " " + (o.keywords || "")).toLowerCase().includes(w)));
-  const selected = options.find(o => o.value === value);
+  const matches = remote ? found || NONE : options.filter(o => words.every(w => (o.label + " " + (o.keywords || "")).toLowerCase().includes(w)));
+  const selected = options.find(o => o.value === value) || (picked?.value === value ? picked : undefined);
   useEffect(() => {
     inputRef.current?.setCustomValidity(required && !value ? "Select an option from the list." : "");
   }, [required, value]);
   const choose = (option: SearchOption) => {
-    onChange(option.value); setQuery(null); setOpen(false); setActive(0);
+    setPicked(option); onChange(option.value); setQuery(null); setOpen(false); setActive(0);
   };
   return <div className="search-select" onBlur={e => {
     if (!e.currentTarget.contains(e.relatedTarget)) { setOpen(false); setQuery(null); }
@@ -54,7 +67,7 @@ export function SearchSelect({ label, value, onChange, options, required = false
     </div>
     {name && <input type="hidden" name={name} value={value}/>}
     {open && !disabled && <div className="search-select-options" id={id + "-list"} role="listbox" aria-label={label}>
-      {matches.length === 0 ? <p role="status">No matching options.</p> : matches.map((option, index) =>
+      {matches.length === 0 ? <p role="status">{failed ? "The search did not work. Try again." : remote && !found ? "Searching…" : "No matching options."}</p> : matches.map((option, index) =>
         <button key={option.value} id={id + "-option-" + index} type="button" role="option"
           aria-selected={option.value === value} tabIndex={-1}
           className={active === index ? "is-active" : ""} onMouseDown={e => e.preventDefault()}

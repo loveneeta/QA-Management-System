@@ -1,20 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { createPolishingStepSchema } from "@/lib/qc/setup-schemas";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 
-const createPolishingStepSchema = z.object({
-  productId: z.string().uuid().nullable().optional(),
-  stepNumber: z.number().int().min(1),
-  stepName: z.string().min(1),
-  processType: z.enum(["sanding", "staining", "sealing", "coating", "polishing", "buffing"]).default("polishing"),
-  gritOrMaterial: z.string().optional(),
-  cureTimeHours: z.number().min(0).default(0),
-  inspectionCriteria: z.string().min(1),
-  isMandatory: z.boolean().default(true),
-});
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -26,6 +17,9 @@ export async function GET(req: NextRequest) {
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+
+  if (!session.user.isSuperAdmin && !["qc:read_all", "qc:read_assigned", "qc:manage_polishing", "reports:view_all", "reports:read_all"].some((p) => hasPermission(session.user.roleId, p)))
+    return NextResponse.json({ error: "Your role cannot view this setup." }, { status: 403 });
 
   const { searchParams } = new URL(req.url);
   const productId = searchParams.get("productId");
@@ -61,7 +55,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ steps });
   } catch (error: any) {
     console.error("GET /api/qc/polishing-sequences error:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch polishing sequences" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to fetch polishing sequences" }, { status: 500 });
   }
 }
 
@@ -135,6 +129,6 @@ export async function POST(req: NextRequest) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.issues }, { status: 400 });
     }
-    return NextResponse.json({ error: error.message || "Failed to create polishing sequence step" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to create polishing sequence step" }, { status: 500 });
   }
 }

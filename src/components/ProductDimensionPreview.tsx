@@ -13,8 +13,8 @@ export function ProductDimensionPreview({ sku, length, width, height, tolerance 
     return <div className="rounded-lg border border-slate-200 bg-white p-2">
       <p className="text-xs font-semibold text-slate-700">{label}</p>
       <svg viewBox="0 0 280 150" role="img" aria-label={`${label}: ${l} by ${vertical} millimeters`} className="w-full">
-        <rect x={x} y={y} width={rw} height={rh} fill="#e0edff" stroke="#285ba7" strokeWidth="1.5" />
-        <g stroke="#52647b" strokeWidth="1" fill="none">
+        <rect x={x} y={y} width={rw} height={rh} fill="#ededed" stroke="#1f1f1f" strokeWidth="1.5" />
+        <g stroke="#626262" strokeWidth="1" fill="none">
           <path d={`M ${x} ${y+rh+3} V 129 M ${x+rw} ${y+rh+3} V 129 M ${x} 125 H ${x+rw}`} />
           <path d={`M ${x-3} ${y} H ${x-13} M ${x-3} ${y+rh} H ${x-13} M ${x-10} ${y} V ${y+rh}`} />
         </g>

@@ -30,6 +30,7 @@ export interface EvidenceItem {
   server_received_at: string;
   watermark_text_burned: string;
   captured_by_name: string;
+  photo_category?: string | null;
   defect_code?: string | null;
   defect_description?: string | null;
 }
@@ -56,7 +57,8 @@ export function EvidenceViewerModal({
   const imageUrl = `/api/qc/evidence/${evidence.id}/view?variant=${variant}`;
 
   const copyHash = () => {
-    navigator.clipboard.writeText(currentHash);
+    if (!navigator.clipboard) return;
+    void navigator.clipboard.writeText(currentHash);
     setCopiedHash(true);
     setTimeout(() => setCopiedHash(false), 2000);
   };

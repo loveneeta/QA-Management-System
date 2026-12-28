@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { SearchSelect } from "@/components/SearchSelect";
 import { hasPermission } from "@/lib/auth/roles";
+import { complaintLabel } from "@/lib/complaints/status";
+import { calendarDay } from "@/lib/operations/home-tasks";
 
 type Row=Record<string,any>;
 type View="tasks"|"trace"|"history"|"suppliers"|"metrics";
@@ -10,7 +12,7 @@ const field="min-h-11 w-full border border-slate-300 bg-white px-3 py-2";
 const button="min-h-11 border border-slate-300 bg-white px-4 py-2 font-medium text-blue-800";
 const labels:Record<View,string>={tasks:"My work",trace:"Order trace",history:"Defect history",suppliers:"Supplier quality",metrics:"Quality metrics"};
 const pct=(n:unknown,d:unknown)=>Number(d)>0?(100*Number(n)/Number(d)).toFixed(1)+"%":"—";
-const shortDate=(v:unknown)=>v?String(v).slice(0,10):"No due date";
+const shortDate=(v:unknown)=>calendarDay(v as string|null)||"No due date";
 export default function Operations(){
   const [view,setView]=useState<View>("tasks"),[q,setQ]=useState(""),[query,setQuery]=useState("");
   const [data,setData]=useState<Row>({}),[error,setError]=useState(""),[notice,setNotice]=useState("");
@@ -54,37 +56,53 @@ export default function Operations(){
       setNotice("Action completed.");setRevision(v=>v+1);
     }catch(err){setError(String(err));}finally{setBusy(false);}
   }
-  const sections=(title:string,rows:Row[]|undefined,render:(r:Row)=>React.ReactNode)=> <section className="space-y-2">
+  const sections=(title:string,rows:Row[]|undefined,render:(r:Row)=>React.ReactNode)=> view==="tasks"&&!rows?.length?null:<section className="space-y-2">
     <h2 className="text-lg font-semibold">{title} · {rows?.length||0}</h2>
     {!rows?.length?<p className="border bg-white p-3 text-sm text-slate-600">Nothing to show.</p>:
-      rows.map((r,i)=><article key={r.id||i} className="space-y-2 border bg-white p-3">{render(r)}</article>)}</section>;
+      rows.map((r,i)=><article key={r.id||i} className="space-y-2 break-words overflow-hidden border bg-white p-3">{render(r)}</article>)}</section>;
   const inspectLink=(r:Row)=><Link className="font-semibold text-blue-700 underline" href={"/qc/inspection/"+r.id}>{r.inspection_number}</Link>;
-  const employee=role==="EMPLOYEE_REPORTER";
+  const employee=["EMPLOYEE_REPORTER","PRODUCTION_STAFF"].includes(role);
   const tabs=(Object.keys(labels) as View[]).filter(v=>(!employee||v==="tasks")&&(company||!["suppliers","metrics"].includes(v)));
-  return <main className="mx-auto max-w-5xl space-y-5 p-4 pb-24 sm:p-8">
-    <header><h1 className="text-2xl font-bold text-slate-900">Work & quality traceability</h1>
+  return <main className="space-y-5">
+    <header><h1 className="text-2xl font-bold text-slate-900">My work</h1>
       <p className="text-sm text-slate-600">Your assignments, batch history and quality performance.</p></header>
     <nav className="flex flex-wrap gap-2" aria-label="Operations views">{tabs.map(v=><button key={v}
       className={view===v?"min-h-11 bg-blue-800 px-4 py-2 font-semibold text-white":button}
       aria-pressed={view===v} onClick={()=>{setView(v);setQ("");setQuery("");setNotice("");}}>{labels[v]}</button>)}</nav>
-    {error&&<p role="alert" className="border border-red-300 bg-red-50 p-3 text-red-800">{error} <button className="underline" onClick={()=>setRevision(v=>v+1)}>Retry</button></p>}
+    {error&&<p role="alert" className="break-words border border-red-300 bg-red-50 p-3 text-red-800">{error.replace(/^Error:\s*/,"")} <button className="min-h-11 px-2 underline" onClick={()=>setRevision(v=>v+1)}>Retry</button></p>}
     {notice&&<p role="status" className="border bg-green-50 p-3 text-green-800">{notice}</p>}
-    {(view==="trace"||view==="history")&&<form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();setQuery(q.trim());setRevision(v=>v+1);}}>
-      <input className={field+" flex-1"} type="search" required value={q} onChange={e=>setQ(e.target.value)}
+    {(view==="trace"||view==="history")&&<form className="flex flex-col gap-2 sm:flex-row" onSubmit={e=>{e.preventDefault();setQuery(q.trim());setRevision(v=>v+1);}}>
+      <input className={field+" min-w-0 flex-1"} type="search" required value={q} onChange={e=>setQ(e.target.value)}
         aria-label={view==="trace"?"Order, SKU or batch":"SKU"} placeholder={view==="trace"?"Search order, SKU or batch":"Search SKU"}/>
-      <button className={button}>Search</button></form>}
+      <button className={button+" w-full sm:w-auto"}>Search</button></form>}
     {loading&&<p role="status">Loading…</p>}
     {!loading&&view==="tasks"&&<>
+      <div className="grid grid-cols-2 gap-2" aria-label="Completed assigned stages">
+        <div className="border bg-white p-3"><strong className="text-xl">{data.completionSummary?.week??0}</strong><p className="text-sm">Stages completed this week</p></div>
+        <div className="border bg-white p-3"><strong className="text-xl">{data.completionSummary?.month??0}</strong><p className="text-sm">Stages completed this month</p></div>
+      </div>
+      {!["stageTasks","inspections","approvals","plans","rework","actions","complaints"].some(k=>data[k]?.length)&&<p className="alert">Nothing is assigned to you right now.</p>}
+      {sections("Assigned production stages",data.stageTasks,(r)=><>
+        <div className="flex flex-wrap items-center justify-between gap-2"><strong>{r.order_number} · {r.sku}</strong>
+          <span className={r.completed?"text-green-800":"text-amber-800"}>{r.completed?"Completed":"Pending"}</span></div>
+        <p>{r.stage.replaceAll("_"," ")} · Planned {shortDate(r.planned_date)}</p>
+        {r.delay_reason&&<p className="text-sm">Schedule note: {r.delay_reason}</p>}
+        {r.completed_at&&<p className="text-sm">Recorded {shortDate(r.completed_at)}</p>}
+        <Link className="text-blue-700 underline" href={r.stage==="dispatch"?"/workspace/final_qc":"/manufacturing?"+new URLSearchParams({planId:r.plan_id,search:r.order_number})}>
+          Open work</Link>
+      </>)}
       {sections("My inspections",data.inspections,(r)=><>{inspectLink(r)} · {r.order_number} · {r.sku}<p className="text-sm">{r.stage.replaceAll("_"," ")} · {r.status}</p></>)}
       {sections("Awaiting my QA decision",data.approvals,(r)=><>{inspectLink(r)} · {r.order_number} · {r.sku}</>)}
       {sections("Assigned manufacturing routes",data.plans,(r)=><Link className="text-blue-700 underline" href={"/manufacturing?"+new URLSearchParams({planId:r.id,search:r.order_number})}>{r.order_number} · {r.sku}</Link>)}
       {sections("Assigned rework",data.rework,(r)=><><Link className="text-blue-700 underline" href={"/workspace/rework?reworkId="+r.id}>{r.rework_number}</Link>
         <p>{r.order_number} · {r.sku} · {r.rework_status} · Due {shortDate(r.target_completion_date)}</p></>)}
-      {sections("Open CAPA actions",data.actions,(r)=><><Link className="text-blue-700 underline" href={"/quality?search="+encodeURIComponent(r.title)}>{r.title}</Link>
-        <p>{r.description} · Due {shortDate(r.due_date)} {r.due_date&&String(r.due_date).slice(0,10)<new Date().toISOString().slice(0,10)&&<strong className="text-red-700">Overdue</strong>}</p>
-        <form className="flex flex-wrap gap-2" onSubmit={e=>void completeAction(e,r.id)}>
-          <input className={field+" flex-1"} name="note" required minLength={3} maxLength={2000} placeholder="Completion note"/>
-          <button className={button} disabled={busy}>Complete action</button></form></>)}
+      {sections("Complaints",data.complaints,(r)=><><Link className="text-blue-700 underline" href={"/complaints/"+r.id}>{r.title}</Link>
+        <p className="text-sm">{complaintLabel(r.status)} · {r.order_number}{r.due_date?" · due "+r.due_date:""}</p></>)}
+      {sections("Open CAPA actions",data.actions,(r)=><><Link className="text-blue-700 underline" href={"/quality/"+r.case_id}>{r.title}</Link>
+        <p>{r.description} · Due {shortDate(r.due_date)} {r.due_date&&calendarDay(r.due_date)!<calendarDay(new Date())!&&<strong className="text-red-700">Overdue</strong>}</p>
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={e=>void completeAction(e,r.id)}>
+          <input className={field+" min-w-0 flex-1"} name="note" required minLength={3} maxLength={2000} placeholder="Completion note"/>
+          <button className={button+" w-full sm:w-auto"} disabled={busy}>Complete action</button></form></>)}
     </>}
     {!loading&&view==="trace"&&(query?sections("Matching order lines",data.lines,(r)=><>
       <h3 className="font-semibold">{r.order_number} · {r.sku} · {r.product_name}</h3>
@@ -133,7 +151,7 @@ export default function Operations(){
         <div className="grid gap-2 sm:grid-cols-2"><label>Amount<input className={field} name="amount" type="number" min="0.01" step="0.01" required/></label>
           <label>Currency code<input className={field} name="currency" pattern="[A-Za-z]{3}" maxLength={3} required placeholder="INR"/></label></div>
         <label className="block">Cost reference / note<textarea className={field} name="note" minLength={3} maxLength={2000} required/></label>
-        <button disabled={busy} className="bg-blue-800 px-4 py-3 text-white disabled:opacity-50">Save cost</button>
+        <button disabled={busy} className="min-h-11 w-full bg-blue-800 px-4 py-3 text-white disabled:opacity-50 sm:w-auto">Save cost</button>
       </form>}
     </section>}
   </main>;

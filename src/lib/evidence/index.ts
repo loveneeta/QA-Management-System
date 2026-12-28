@@ -23,6 +23,8 @@ export class EvidenceValidationError extends Error {
 }
 
 export interface EvidenceUploadParams {
+  stage?: string | null;
+  companyLogo?: Buffer | null;
   tenantId: string;
   inspectionId: string;
   orderId?: string | null;
@@ -141,15 +143,22 @@ function detectMagicByteFormat(buf: Buffer): "jpeg" | "png" | "webp" | null {
   return null;
 }
 
-function buildWatermarkSvg(width: number, height: number, line1: string, line2: string): Buffer {
-  const barHeight = Math.max(24, Math.min(72, Math.round(height * 0.14)));
-  const fontSize = Math.max(8, Math.min(14, Math.round(barHeight * 0.28)));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-    <rect x="0" y="${height - barHeight}" width="${width}" height="${barHeight}" fill="rgba(15,23,42,0.82)"/>
-    <text x="10" y="${height - Math.round(barHeight * 0.55)}" fill="#e2e8f0" font-family="sans-serif" font-size="${fontSize}" font-weight="bold">${escapeXml(line1)}</text>
-    <text x="10" y="${height - Math.round(barHeight * 0.18)}" fill="#38bdf8" font-family="monospace" font-size="${Math.max(7, fontSize - 2)}">${escapeXml(line2)}</text>
-  </svg>`;
-  return Buffer.from(svg);
+const STAGE_NAMES: Record<string, string> = { raw_material: "Raw material QC", component: "Component QC", white_goods: "White goods QC", inline: "Inline QC", midline: "Midline QC", final: "Final QC" };
+
+/** The strip along the bottom of every stamped photo: three lines that stay readable at any photo size, and the company logo. */
+async function buildStamp(width: number, height: number, lines: string[], logo?: Buffer | null) {
+  const longest = Math.max(...lines.map((l) => l.length), 1), bar = Math.max(24, Math.min(Math.round(height * 0.3), Math.round(width * 0.11), 260));
+  let mark: { input: Buffer; left: number; top: number } | null = null, side = 0;
+  if (logo && width >= 320) try {
+    const box = Math.round(bar * 0.72) - 8, r = await sharp(logo).resize({ width: Math.round(width * 0.18), height: box, fit: "inside" }).flatten({ background: "#ffffff" }).extend({ top: 4, bottom: 4, left: 8, right: 8, background: "#ffffff" }).png().toBuffer({ resolveWithObject: true }), pad = Math.round((bar - r.info.height) / 2);
+    side = r.info.width + pad * 2; mark = { input: r.data, left: width - r.info.width - pad, top: height - bar + pad };
+  } catch { /* A damaged logo must never stop evidence from being saved. */ }
+  const pad = Math.max(6, Math.round(width * 0.012)), size = Math.max(6, Math.min(bar / 4.1, (width - side - pad * 2) / (longest * 0.6)));
+  const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <rect x="0" y="${height - bar}" width="${width}" height="${bar}" fill="rgba(20,20,20,0.86)"/>
+    ${lines.map((l, n) => `<text x="${pad}" y="${(height - bar + (bar / (lines.length + 0.35)) * (n + 0.9)).toFixed(1)}" fill="${n ? "#d6d6d6" : "#ffffff"}" font-family="Helvetica, Arial, sans-serif" font-size="${size.toFixed(1)}"${n ? "" : ' font-weight="bold"'}>${escapeXml(l)}</text>`).join("")}
+  </svg>`);
+  return [{ input: svg, left: 0, top: 0 }, ...(mark ? [mark] : [])];
 }
 
 /**
@@ -241,6 +250,7 @@ export async function processAndSaveEvidence(
     `COMPANY: ${params.companyName.toUpperCase()}`,
     `WATERMARK: [${params.companyWatermark || "CONFIDENTIAL QA"}]`,
     `ORDER: ${params.orderNumber} | SKU: ${params.sku}`,
+    params.stage ? `STAGE: ${STAGE_NAMES[params.stage] || params.stage}` : null,
     `INSPECTION: ${params.inspectionNumber}`,
     params.pieceNumber ? `PIECE #${params.pieceNumber}` : null,
     params.defectCode ? `DEFECT: ${params.defectCode}` : null,
@@ -260,15 +270,16 @@ export async function processAndSaveEvidence(
   let thumbnailBuffer: Buffer;
   try {
     // Ensure reasonable canvas size for visible watermark bar on tiny images
-    const wmWidth = Math.max(imageWidth, 1);
-    const wmHeight = Math.max(imageHeight, 1);
-    const overlayLine1 = `${params.companyName.toUpperCase()} | ${params.orderNumber} | ${params.sku}`;
-    const overlayLine2 = `${params.inspectionNumber} | ${serverReceivedAt.toISOString()} | ${sha256Original.slice(0, 12)}`;
-    const overlaySvg = buildWatermarkSvg(wmWidth, wmHeight, overlayLine1, overlayLine2);
-
+    const turned = (metadata.orientation || 1) >= 5;
+    const wmWidth = Math.max(turned ? imageHeight : imageWidth, 1);
+    const wmHeight = Math.max(turned ? imageWidth : imageHeight, 1);
     const baseSharp = sharp(origBuffer, { failOn: "error", limitInputPixels: EVIDENCE_MAX_PIXELS })
       .rotate()
-      .composite([{ input: overlaySvg, gravity: "south" }]);
+      .composite(await buildStamp(wmWidth, wmHeight, [
+        `${params.companyName} | ${params.orderNumber} | ${params.sku}`,
+        [params.stage ? STAGE_NAMES[params.stage] || params.stage : null, params.inspectionNumber, params.pieceNumber ? `Piece ${params.pieceNumber}` : null, params.inspectorName].filter(Boolean).join(" | "),
+        `${serverReceivedAt.toISOString().replace("T", " ").slice(0, 19)} UTC | Photo ${evidenceId}`,
+      ], params.companyLogo));
 
     if (detectedFormat === "png") {
       wmBuffer = await baseSharp.png({ compressionLevel: 6 }).toBuffer();

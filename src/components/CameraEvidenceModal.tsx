@@ -84,11 +84,13 @@ export function CameraEvidenceModal({
       .then(data => {
         const categories = data.photos || [];
         setPhotoCategories(categories);
-        setPhotoCategory(categories.length === 1 ? categories[0].photo_code : "");
+        setPhotoCategory(categories.find((category:{photo_code:string})=>
+          category.photo_code===(evidenceType==="defect_photo"?"detail":"front"))?.photo_code
+          || categories[0]?.photo_code || "");
       })
       .catch(() => { if (!controller.signal.aborted) setCameraError("Photo guidance could not be loaded. Retry before capturing."); });
     return () => controller.abort();
-  }, [isOpen, inspectionId]);
+  }, [isOpen, inspectionId, evidenceType]);
 
   const selectedCategory = photoCategories.find(category => category.photo_code === photoCategory);
 
@@ -414,7 +416,7 @@ export function CameraEvidenceModal({
                   type="button"
                   disabled={uploading}
                   onClick={handleUploadEvidence}
-                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-900/30 transition"
+                  className="px-5 py-2 rounded-lg bg-qa-navy hover:bg-black text-white text-xs font-bold flex items-center gap-1.5 transition"
                 >
                   {uploading ? (
                     <RefreshCw className="w-4 h-4 animate-spin" />

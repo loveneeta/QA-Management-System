@@ -3,6 +3,15 @@ import type { NextRequest } from "next/server";
 import { edgeRateLimiter, RATE_LIMIT_TIERS, getTierForPath } from "./lib/security/edgeRateLimiter";
 import { SECURITY_HEADERS } from "./lib/security/headers";
 
+/** Must be the name the sign-in uses. With two different names everybody would be sent back to the sign-in page. */
+const SESSION_COOKIE = process.env.SESSION_COOKIE_NAME || "qa_session";
+
+/** Session ids are secrets, so only a short digest is kept in the limiter. */
+async function fingerprint(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -29,7 +38,7 @@ export async function middleware(request: NextRequest) {
     // CSRF Protection on cookie-authenticated mutation endpoints
     const method = request.method.toUpperCase();
     const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
-    const hasSessionCookie = request.cookies.has("qa_session");
+    const hasSessionCookie = request.cookies.has(SESSION_COOKIE);
 
     if (isMutation && hasSessionCookie) {
       const origin = request.headers.get("origin");
@@ -77,9 +86,12 @@ export async function middleware(request: NextRequest) {
     const tierName = getTierForPath(pathname);
     const baseConfig = RATE_LIMIT_TIERS[tierName] || RATE_LIMIT_TIERS.api;
     const tierConfig = isLoopback ? { ...baseConfig, max: Math.max(baseConfig.max, 500) } : baseConfig;
-    const rateKey = `${tierName}:${ip}`;
-
-    const limitResult = await edgeRateLimiter.check(rateKey, tierConfig);
+    // Signed-in people are counted one by one. A factory often shares a single address, and all its staff
+    // used to share a single allowance. The address keeps its own ceiling, so inventing sessions gains nothing.
+    const sessionToken = tierName === "api" ? request.cookies.get(SESSION_COOKIE)?.value : undefined;
+    const shared = sessionToken ? edgeRateLimiter.check(`shared:${ip}`, RATE_LIMIT_TIERS.shared) : null;
+    const person = sessionToken ? `:${await fingerprint(sessionToken)}` : "";
+    const limitResult = shared && !shared.allowed ? shared : edgeRateLimiter.check(`${tierName}:${ip}${person}`, tierConfig);
 
     if (!limitResult.allowed) {
       const response = NextResponse.json(
@@ -110,12 +122,17 @@ export async function middleware(request: NextRequest) {
     for (const header of SECURITY_HEADERS) {
       response.headers.set(header.key, header.value);
     }
+    // PDF drawings are shown inside our own pages. Other sites still cannot frame them.
+    if (/^\/api\/products\/[^/]+\/drawings\/[^/]+\/view$/.test(pathname)) {
+      response.headers.set("X-Frame-Options", "SAMEORIGIN");
+      response.headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'");
+    }
     return response;
   }
 
   // Non-API pages get route protection and security headers
-  const hasSessionCookie = request.cookies.has("qa_session");
-  const isLoginPage = pathname === "/login";
+  const hasSessionCookie = request.cookies.has(SESSION_COOKIE);
+  const isLoginPage = pathname === "/login" || pathname === "/reset-password";
 
   if (!hasSessionCookie && !isLoginPage) {
     const loginUrl = new URL("/login", request.url);

@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
+import { assignedInspectionScope } from "@/lib/auth/inspection-scope";
 import { withTenantContext } from "@/db";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -14,15 +17,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
-  const canRead =
+  const canReadAll =
     session.user.isSuperAdmin ||
     hasPermission(session.user.roleId, "qc:read_all") ||
-    hasPermission(session.user.roleId, "qc:read_assigned") ||
-    hasPermission(session.user.roleId, "evidence:capture") ||
     hasPermission(session.user.roleId, "reports:read_all") ||
     hasPermission(session.user.roleId, "reports:view_all");
+  const canReadAssigned =
+    hasPermission(session.user.roleId, "qc:read_assigned") ||
+    hasPermission(session.user.roleId, "evidence:capture");
 
-  if (!canRead) {
+  if (!canReadAll && !canReadAssigned) {
     return NextResponse.json({ error: "Forbidden: Insufficient permissions." }, { status: 403 });
   }
 
@@ -34,6 +38,19 @@ export async function GET(req: NextRequest) {
   if (!inspectionId) {
     return NextResponse.json({ error: "inspectionId parameter required" }, { status: 400 });
   }
+  if (!UUID_RE.test(inspectionId)) {
+    return NextResponse.json({ error: "Invalid inspectionId parameter." }, { status: 400 });
+  }
+  if (defectId && !UUID_RE.test(defectId)) {
+    return NextResponse.json({ error: "Invalid defectId parameter." }, { status: 400 });
+  }
+  let parsedPiece: number | null = null;
+  if (pieceNumber !== null) {
+    if (!/^\d+$/.test(pieceNumber)) {
+      return NextResponse.json({ error: "Invalid pieceNumber parameter." }, { status: 400 });
+    }
+    parsedPiece = parseInt(pieceNumber, 10);
+  }
 
   const evidenceList = await withTenantContext(
     {
@@ -43,7 +60,7 @@ export async function GET(req: NextRequest) {
     },
     async (client) => {
       let query = `
-        SELECT qe.id, qe.inspection_id, qe.order_id, qe.order_item_id, qe.piece_number,
+        SELECT qe.id, qe.inspection_id, qe.order_id, qe.order_item_id, qe.piece_number, qe.photo_category,
                qe.defect_id, qe.inspection_item_id, qe.evidence_type, qe.file_name,
                qe.file_size_bytes, qe.mime_type, qe.sha256_original, qe.sha256_watermarked,
                qe.sha256_derivative, qe.image_width, qe.image_height, qe.watermark_source,
@@ -51,19 +68,24 @@ export async function GET(req: NextRequest) {
                qe.watermark_text_burned, qe.created_at, u.full_name AS captured_by_name,
                qd.defect_code, qd.description AS defect_description
         FROM qc_evidence qe
+        JOIN qc_inspections qi ON qi.id = qe.inspection_id AND qi.tenant_id = qe.tenant_id
         JOIN users u ON u.id = qe.created_by
         LEFT JOIN qc_defects qd ON qd.id = qe.defect_id AND qd.tenant_id = qe.tenant_id
         WHERE qe.tenant_id = $1 AND qe.inspection_id = $2
       `;
       const params: unknown[] = [session.user.tenantId, inspectionId];
+      if (!canReadAll) {
+        params.push(session.user.userId);
+        query += ` AND ${assignedInspectionScope(session.user.roleId, params.length, "qi")}`;
+      }
 
       if (defectId) {
         params.push(defectId);
         query += ` AND qe.defect_id = $${params.length}`;
       }
 
-      if (pieceNumber) {
-        params.push(parseInt(pieceNumber, 10));
+      if (parsedPiece !== null) {
+        params.push(parsedPiece);
         query += ` AND qe.piece_number = $${params.length}`;
       }
 

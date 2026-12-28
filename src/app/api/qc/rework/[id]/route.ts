@@ -4,6 +4,7 @@ import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { tell } from "@/lib/notify";
 
 const updateReworkSchema = z.object({
   status: z.enum([
@@ -24,11 +25,22 @@ const updateReworkSchema = z.object({
   actionNotes: z.string().optional(),
 });
 
+const uuidSchema = z.string().uuid();
+
+class ReworkRuleError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+  }
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!uuidSchema.safeParse(id).success) {
+    return NextResponse.json({ error: "Invalid rework order ID." }, { status: 400 });
+  }
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -38,6 +50,23 @@ export async function GET(
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+
+  const roleId = session.user.roleId;
+  const canReadRework =
+    session.user.isSuperAdmin ||
+    hasPermission(roleId, "rework:manage") ||
+    hasPermission(roleId, "rework:update_assigned") ||
+    hasPermission(roleId, "rework:recommend") ||
+    hasPermission(roleId, "qc:read_all") ||
+    hasPermission(roleId, "qc:read_assigned") ||
+    hasPermission(roleId, "reports:read_all") ||
+    hasPermission(roleId, "reports:view_all");
+  if (!canReadRework) {
+    return NextResponse.json({ error: "Forbidden: insufficient permissions to view rework order." }, { status: 403 });
+  }
+
+  // Someone who only does repairs sees the repairs given to them, and no others.
+  const ownOnly = !session.user.isSuperAdmin && !["rework:manage", "rework:recommend", "qc:read_all", "qc:read_assigned", "reports:read_all", "reports:view_all"].some((p) => hasPermission(roleId, p));
 
   try {
     const data = await withTenantContext(
@@ -55,13 +84,14 @@ export async function GET(
                  poi.batch_number, poi.ordered_quantity,
                  p.name AS product_name, p.sku AS product_sku, p.tolerance_mm,
                  fd.name AS department_name, fd.code AS department_code,
+                 (SELECT f.name FROM qc_inspections q JOIN factory_floors f ON f.id=q.floor_id AND f.tenant_id=q.tenant_id WHERE q.id=ro.original_inspection_id AND q.tenant_id=ro.tenant_id) AS floor_name,
                  u.full_name AS assigned_to_name,
                  c_user.full_name AS completed_by_name,
                  qi.inspection_number AS original_inspection_number,
                  qi.inspector_id AS original_inspector_id,
                  orig_insp_user.full_name AS original_inspector_name,
                  ri.inspection_number AS reinspection_number,
-                 ri.status AS reinspection_status
+                 ri.status AS reinspection_status, ri.inspector_id AS reinspection_inspector_id
           FROM rework_orders ro
           JOIN production_orders po ON po.id = ro.order_id AND po.tenant_id = ro.tenant_id
           JOIN production_order_items poi ON poi.id = ro.order_item_id AND poi.tenant_id = ro.tenant_id
@@ -77,7 +107,7 @@ export async function GET(
           [id, session.user.tenantId]
         );
 
-        if (orderRes.rows.length === 0) {
+        if (orderRes.rows.length === 0 || (ownOnly && orderRes.rows[0].assigned_to_user_id !== session.user.userId)) {
           return null;
         }
 
@@ -159,7 +189,7 @@ export async function GET(
     return NextResponse.json(data);
   } catch (error: any) {
     console.error("GET /api/qc/rework/[id] error:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch rework order" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to fetch rework order" }, { status: 500 });
   }
 }
 
@@ -168,6 +198,9 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!uuidSchema.safeParse(id).success) {
+    return NextResponse.json({ error: "Invalid rework order ID." }, { status: 400 });
+  }
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -204,19 +237,28 @@ export async function PATCH(
           [id, session.user.tenantId]
         );
         if (curRes.rows.length === 0) {
-          throw new Error("Rework order not found");
+          throw new ReworkRuleError("Rework order not found", 404);
         }
         const current = curRes.rows[0];
+        if (validated.departmentId) {
+          const deptCheck = await client.query(
+            `SELECT 1 FROM factory_departments WHERE id = $1 AND tenant_id = $2`,
+            [validated.departmentId, session.user.tenantId]
+          );
+          if (!deptCheck.rowCount) {
+            throw new ReworkRuleError("Department not found in this company.", 400);
+          }
+        }
         if (validated.assignedToUserId) {
           if (!hasPermission(roleId,"rework:manage") || !(await client.query(
             `SELECT 1 FROM tenant_memberships m JOIN users u ON u.id=m.user_id
              WHERE m.tenant_id=$1 AND m.user_id=$2 AND m.status='active' AND u.status='active'
-             AND m.role_id IN ('PRODUCTION_SUPERVISOR','QA_MANAGER','COMPANY_ADMIN')`,
+             AND m.role_id IN ('PRODUCTION_SUPERVISOR','PRODUCTION_STAFF','QA_MANAGER','COMPANY_ADMIN')`,
             [session.user.tenantId,validated.assignedToUserId]
-          )).rowCount) throw new Error("Choose an active rework owner in this company.");
+          )).rowCount) throw new ReworkRuleError("Choose an active rework owner in this company.", 400);
         }
         if (!hasPermission(roleId,"rework:manage") && current.assigned_to_user_id !== session.user.userId) {
-          throw new Error("Forbidden: this rework order is not assigned to you.");
+          throw new ReworkRuleError("Forbidden: this rework order is not assigned to you.", 403);
         }
         const prevStatus = current.rework_status;
         const newStatus = validated.status || prevStatus;
@@ -224,7 +266,7 @@ export async function PATCH(
         // Role-based state transition verification
         if (validated.status && validated.status !== prevStatus) {
           if (newStatus==="assigned" && !(validated.assignedToUserId||current.assigned_to_user_id)) {
-            throw new Error("Choose a rework owner before assigning.");
+            throw new ReworkRuleError("Choose a rework owner before assigning.", 400);
           }
           const transitions:Record<string,string[]> = {
             open:["assigned","in_progress"], assigned:["in_progress"], in_progress:["completed"],
@@ -232,21 +274,13 @@ export async function PATCH(
             reinspection_passed:["closed"],
           };
           if (!transitions[prevStatus]?.includes(newStatus)) {
-            throw new Error(`Invalid rework transition from ${prevStatus} to ${newStatus}.`);
+            throw new ReworkRuleError(`Invalid rework transition from ${prevStatus} to ${newStatus}.`, 409);
           }
-          // If supervisor: can only transition to 'in_progress' or 'completed'
-          if (roleId === "PRODUCTION_SUPERVISOR") {
+          // Whoever does the repair starts and finishes it. The rest is for managers.
+          if (!hasPermission(roleId, "rework:manage")) {
             const allowed = ["in_progress", "completed"];
             if (!allowed.includes(newStatus)) {
-              throw new Error(`Production Supervisor is not authorized to transition rework to '${newStatus}'`);
-            }
-          }
-
-          // Cannot close without passing reinspection
-          if (newStatus === "closed" && prevStatus !== "reinspection_passed") {
-            // Check if current status is reinspection_passed or if caller is Company Admin/QA Manager with explicit reason
-            if (roleId !== "QA_MANAGER" && roleId !== "COMPANY_ADMIN") {
-              throw new Error("Rework cannot be closed without verified reinspection pass");
+              throw new ReworkRuleError(`You are not authorized to move a repair to '${newStatus}'.`, 403);
             }
           }
         }
@@ -327,6 +361,11 @@ export async function PATCH(
           ]
         );
 
+        if (validated.assignedToUserId && validated.assignedToUserId !== current.assigned_to_user_id)
+          await tell(client, session.user.tenantId!, session.user.userId, { users: [validated.assignedToUserId] }, `You have been asked to repair ${updatedRow.rework_number}: ${updatedRow.defect_description}`.slice(0, 300), { type: "rework", id }, `assigned:${updatedRow.updated_at.toISOString()}`);
+        if (validated.status === "completed") await tell(client, session.user.tenantId!, session.user.userId,
+          { roles: ["QA_MANAGER"], users: [(await client.query("SELECT inspector_id FROM qc_inspections WHERE tenant_id=$1 AND id=$2", [session.user.tenantId, current.original_inspection_id])).rows[0]?.inspector_id] },
+          `${updatedRow.rework_number} is repaired and ready to reinspect.`, { type: "rework", id }, `completed:${updatedRow.updated_at.toISOString()}`);
         return updatedRow;
       }
     );
@@ -347,10 +386,13 @@ export async function PATCH(
 
     return NextResponse.json({ reworkOrder: updated });
   } catch (error: any) {
-    console.error("PATCH /api/qc/rework/[id] error:", error);
+    if (error instanceof ReworkRuleError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.issues }, { status: 400 });
     }
-    return NextResponse.json({ error: error.message || "Failed to update rework order" }, { status: 500 });
+    console.error("PATCH /api/qc/rework/[id] error:", error);
+    return NextResponse.json({ error: "Failed to update rework order" }, { status: 500 });
   }
 }

@@ -1,3 +1,5 @@
+> Out of date. Follow GO_ONLINE.md instead.
+
 # Production Login Failure — Database Connectivity Investigation and Safe Resolution
 
 **Repository**: `https://github.com/loveneeta/QA-Management-System.git`  

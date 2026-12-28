@@ -1,16 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { canOpenWorkspace } from "@/lib/auth/workspace-access";
 import Link from "next/link";
 import { ArrowDown, ArrowRight, BarChart3, Boxes, ClipboardCheck, FileClock, FileSearch, PackageCheck, Settings2, ShieldCheck, Truck } from "lucide-react";
 
-const branches = [
+const allBranches = [
   { id:"supplier", label:"Supplier quality", text:"Supplier and hardware receipt checks", href:"/manufacturing", cta:"Open supplier and hardware flow" },
   { id:"product", label:"Product registration", text:"Product specifications and drawings", href:"/products", cta:"Open products" },
   { id:"complaint", label:"Customer complaints", text:"Customer issue intake and follow-up", href:"/complaints", cta:"Open complaints" },
 ];
 
-const flow = [
+const allSteps = [
   { id:"inspection", label:"Inspections", text:"Run the assigned in-process or product quality check.", href:"/qc/inline", icon:ClipboardCheck, cta:"Open inspections" },
   { id:"risk", label:"Risk review", text:"Review defect severity, affected quantities and product or order impact.", href:"/operations?view=trace", icon:ShieldCheck, cta:"Review order trace" },
   { id:"investigation", label:"Investigation & root cause", text:"Record suspected and confirmed causes, owners and supporting evidence.", href:"/quality#capa", icon:FileSearch, cta:"Open investigations" },
@@ -19,7 +20,7 @@ const flow = [
   { id:"effectiveness", label:"Effectiveness analysis", text:"Review repeat defects and quality trends after actions are completed.", href:"/quality#analytics", icon:BarChart3, cta:"View quality analytics" },
 ];
 
-const platformTools = [
+const allTools = [
   { label:"Reports & dashboards", description:"Trends, recurrence and product quality rates.", href:"/quality#analytics", icon:BarChart3 },
   { label:"Audit history", description:"Review recorded CAPA events and decisions.", href:"/quality#capa", icon:FileClock },
   { label:"Workflows & rules", description:"Open production routes and quality checkpoints.", href:"/manufacturing", icon:Boxes },
@@ -27,8 +28,13 @@ const platformTools = [
   { label:"Final QC & dispatch", description:"Review finished goods and dispatch gates.", href:"/workspace/final_qc", icon:Truck },
 ];
 
-export function QualityOperationsMap() {
-  const [selected, setSelected] = useState(flow[0]);
+/** Shows only the places this role can open. */
+export function QualityOperationsMap({ role, manager }: { role: string; manager: boolean }) {
+  const usable = <T extends { href: string }>(items: T[]) => items.filter((i) => i.href === "/quality#analytics" ? manager : i.href.includes("view=trace") ? canOpenWorkspace("/orders", role) : canOpenWorkspace(i.href.split(/[?#]/)[0], role));
+  const flow = usable(allSteps), platformTools = usable(allTools), branches = usable(allBranches);
+  const [chosen, setSelected] = useState(allSteps[0]);
+  const selected = flow.find((s) => s.id === chosen.id) || flow[0];
+  if (!selected) return null;
   const SelectedIcon = selected.icon;
   return <section className="overflow-hidden border border-slate-200 bg-white" aria-labelledby="quality-flow-title">
     <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -36,12 +42,12 @@ export function QualityOperationsMap() {
         <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-800">Connected quality operations</p>
         <h2 id="quality-flow-title" className="mt-1 text-lg font-bold text-slate-900">Follow a quality issue from source to verified action</h2>
       </div>
-      <Link href="/manufacturing" className="inline-flex min-h-10 items-center justify-center gap-2 bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Open operations hub <ArrowRight size={16}/></Link>
+      {canOpenWorkspace("/manufacturing",role)&&<Link href="/manufacturing" className="inline-flex min-h-10 items-center justify-center gap-2 bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Open operations hub <ArrowRight size={16}/></Link>}
     </div>
 
     <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,1.25fr)_minmax(0,1fr)] lg:items-center lg:gap-6 lg:px-6">
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
-        {branches.slice(0,2).map((item)=><Link key={item.id} href={item.href} className="border border-slate-200 bg-slate-100 px-4 py-3 hover:border-blue-500 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
+        {branches.filter(b=>b.id!=="complaint").map((item)=><Link key={item.id} href={item.href} className="border border-slate-200 bg-slate-100 px-4 py-3 hover:border-blue-500 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
           <span className="block font-semibold text-slate-900">{item.label}</span><span className="mt-1 block text-xs text-slate-600">{item.text}</span>
         </Link>)}
         <div className="hidden items-center justify-end text-slate-400 lg:flex" aria-hidden="true"><span className="h-px w-5 bg-slate-300"/><ArrowRight size={16}/></div>
@@ -64,12 +70,12 @@ export function QualityOperationsMap() {
       </ol>
 
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
-        <Link href={branches[2].href} className="border border-slate-200 bg-stone-100 px-4 py-3 hover:border-blue-500 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
-          <span className="block font-semibold text-slate-900">{branches[2].label}</span><span className="mt-1 block text-xs text-slate-600">{branches[2].text}</span>
+        <Link href="/complaints" className="border border-slate-200 bg-stone-100 px-4 py-3 hover:border-blue-500 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
+          <span className="block font-semibold text-slate-900">Customer complaints</span><span className="mt-1 block text-xs text-slate-600">Customer issue intake and follow-up</span>
         </Link>
-        <Link href="/operations?view=trace" className="border border-slate-200 bg-stone-100 px-4 py-3 hover:border-blue-500 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
+        {canOpenWorkspace("/orders",role)&&<Link href="/operations?view=trace" className="border border-slate-200 bg-stone-100 px-4 py-3 hover:border-blue-500 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">
           <span className="block font-semibold text-slate-900">Order & batch trace</span><span className="mt-1 block text-xs text-slate-600">Connect checks, repair history and dispatch to the order.</span>
-        </Link>
+        </Link>}
         <div className="hidden items-center text-slate-400 lg:flex" aria-hidden="true"><ArrowRight size={16}/><span className="h-px w-5 bg-slate-300"/></div>
       </div>
     </div>

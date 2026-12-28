@@ -7,6 +7,7 @@ import { withTenantContext } from "@/db";
 import { recordAuditEvent } from "@/lib/audit";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
+const escapeLike=(v:string)=>v.replace(/[\\%_]/g,"\\$&");
 async function actor(req:NextRequest){return getSession(req.cookies.get(SESSION_COOKIE_NAME)?.value||"");}
 const costInput=z.object({inspectionId:z.string().uuid(),kind:z.enum(["rework","scrap","other"]),
   amount:z.number().finite().positive().max(999999999999),currency:z.string().regex(/^[A-Z]{3}$/),
@@ -21,45 +22,80 @@ export async function GET(req:NextRequest){
   if(!all&&!can("qc:read_assigned")&&!employeeOnly)return reply({error:"Forbidden"},403);
   if(employeeOnly&&view!=="tasks")return reply({error:"Forbidden"},403);
   const q=(req.nextUrl.searchParams.get("q")||"").trim().slice(0,100);
+  const qLike=`%${escapeLike(q)}%`;
   const scope=all?"true":assignedInspectionScope(roleId,3,"i");
   return withTenantContext({tenantId,userId,isSuperAdmin:s.user.isSuperAdmin},async c=>{
     if(view==="tasks"){
+      const stageTasks=(await c.query(`SELECT st.id,st.stage,st.planned_date::text,st.delay_reason,po.order_number,p.sku,p.id product_id,
+        mp.id plan_id,st.order_item_id,
+        CASE WHEN st.stage='dispatch' THEN EXISTS(SELECT 1 FROM qc_dispatch_clearances dc
+          WHERE dc.tenant_id=st.tenant_id AND dc.order_item_id=st.order_item_id AND dc.status='dispatched')
+        ELSE EXISTS(SELECT 1 FROM manufacturing_events e WHERE e.tenant_id=st.tenant_id AND e.plan_id=mp.id
+          AND e.step_index=array_position(mp.steps,st.stage)-1 AND e.outcome='pass') END completed,
+        CASE WHEN st.stage='dispatch' THEN (SELECT max(sh.dispatched_at) FROM qc_dispatch_shipments sh
+          JOIN qc_dispatch_clearances dc ON dc.id=sh.clearance_id AND dc.tenant_id=sh.tenant_id
+          WHERE sh.tenant_id=st.tenant_id AND dc.order_item_id=st.order_item_id AND dc.status='dispatched')
+        ELSE (SELECT max(e.recorded_at) FROM manufacturing_events e WHERE e.tenant_id=st.tenant_id
+          AND e.plan_id=mp.id AND e.step_index=array_position(mp.steps,st.stage)-1 AND e.outcome='pass') END completed_at
+        FROM production_stage_tasks st JOIN production_order_items oi ON oi.id=st.order_item_id AND oi.tenant_id=st.tenant_id
+        JOIN production_orders po ON po.id=oi.order_id AND po.tenant_id=oi.tenant_id
+        JOIN products p ON p.id=oi.product_id AND p.tenant_id=oi.tenant_id
+        LEFT JOIN manufacturing_plans mp ON mp.order_item_id=oi.id AND mp.tenant_id=oi.tenant_id
+        WHERE st.tenant_id=$1 AND st.assigned_to=$2 AND po.status NOT IN ('completed','cancelled') ORDER BY st.planned_date,po.order_number LIMIT 300`,
+        [tenantId,userId])).rows;
+      const now=new Date();
+      const weekStart=new Date(now);weekStart.setHours(0,0,0,0);weekStart.setDate(now.getDate()-((now.getDay()+6)%7));
+      const monthStart=new Date(now.getFullYear(),now.getMonth(),1);
+      const completionSummary={week:stageTasks.filter(t=>t.completed_at&&new Date(t.completed_at)>=weekStart).length,
+        month:stageTasks.filter(t=>t.completed_at&&new Date(t.completed_at)>=monthStart).length};
+      // Complaints waiting for this person: to fix, or for managers to review or check.
+      const decides=["QA_MANAGER","COMPANY_ADMIN"].includes(roleId);
+      const complaints=(await c.query(`SELECT q.id,q.product_id,q.title,q.status,q.due_date::text,po.order_number,p.sku,(q.owner_id=$2) IS TRUE mine
+        FROM quality_cases q LEFT JOIN products p ON p.id=q.product_id AND p.tenant_id=q.tenant_id
+        LEFT JOIN production_orders po ON po.id=q.order_id AND po.tenant_id=q.tenant_id
+        WHERE q.tenant_id=$1 AND q.kind='complaint' AND (q.owner_id=$2 AND q.status IN ('assigned','in_progress')
+          OR $3::boolean AND (q.status IN ('new','open','reopened','under_review','verified') OR q.status IN ('awaiting_qc','resolved') AND q.owner_id IS DISTINCT FROM $2))
+        ORDER BY q.due_date NULLS LAST,q.created_at LIMIT 100`,[tenantId,userId,decides])).rows;
       if(employeeOnly){
-        const actions=(await c.query(`SELECT a.id,a.description,a.due_date,q.title FROM quality_case_actions a
+        const actions=(await c.query(`SELECT a.id,a.case_id,a.description,a.due_date::text,q.title,q.product_id FROM quality_case_actions a
           JOIN quality_cases q ON q.id=a.case_id AND q.tenant_id=a.tenant_id
           WHERE a.tenant_id=$1 AND a.owner_id=$2 AND a.completed_at IS NULL AND q.status IN ('open','assigned')
           ORDER BY a.due_date LIMIT 100`,[tenantId,userId])).rows;
-        return reply({actions});
+        const rework=can("rework:update_assigned")?(await c.query(`SELECT r.id,r.rework_number,r.rework_status,p.sku,p.id product_id,po.order_number,r.target_completion_date
+          FROM rework_orders r JOIN products p ON p.id=r.product_id AND p.tenant_id=r.tenant_id JOIN production_orders po ON po.id=r.order_id AND po.tenant_id=r.tenant_id
+          WHERE r.tenant_id=$1 AND r.assigned_to_user_id=$2 AND r.rework_status IN ('open','assigned','in_progress','reinspection_failed') AND po.status<>'cancelled'
+          ORDER BY r.target_completion_date ASC NULLS LAST LIMIT 100`,[tenantId,userId])).rows:[];
+        return reply({actions,complaints,stageTasks,completionSummary,rework});
       }
-      const inspections=(await c.query(`SELECT i.id,i.inspection_number,i.stage,i.status,p.sku,po.order_number
+      const inspections=(await c.query(`SELECT i.id,i.inspection_number,i.stage,i.status,p.sku,p.id product_id,po.order_number
         FROM qc_inspections i JOIN products p ON p.id=i.product_id AND p.tenant_id=i.tenant_id
         JOIN production_orders po ON po.id=i.order_id AND po.tenant_id=i.tenant_id
-        WHERE i.tenant_id=$1 AND i.inspector_id=$2 AND i.status IN ('draft','assigned','in_progress')
+        WHERE i.tenant_id=$1 AND i.inspector_id=$2 AND i.status IN ('draft','assigned','in_progress') AND po.status NOT IN ('completed','cancelled')
         ORDER BY i.created_at DESC LIMIT 100`,[tenantId,userId])).rows;
-      const approvals=can("qc:approve")?(await c.query(`SELECT i.id,i.inspection_number,i.stage,i.status,p.sku,po.order_number
+      const approvals=can("qc:approve")?(await c.query(`SELECT i.id,i.inspection_number,i.stage,i.status,p.sku,p.id product_id,po.order_number
         FROM qc_inspections i JOIN products p ON p.id=i.product_id AND p.tenant_id=i.tenant_id
         JOIN production_orders po ON po.id=i.order_id AND po.tenant_id=i.tenant_id
-        WHERE i.tenant_id=$1 AND i.inspector_id<>$2 AND i.status IN ('submitted','under_review')
+        WHERE i.tenant_id=$1 AND i.inspector_id<>$2 AND i.status IN ('submitted','under_review') AND po.status<>'cancelled'
         ORDER BY i.submitted_at ASC NULLS LAST LIMIT 100`,[tenantId,userId])).rows:[];
-      const rework=(await c.query(`SELECT r.id,r.rework_number,r.rework_status,p.sku,po.order_number,r.target_completion_date
+      const rework=(await c.query(`SELECT r.id,r.rework_number,r.rework_status,p.sku,p.id product_id,po.order_number,r.target_completion_date
         FROM rework_orders r JOIN products p ON p.id=r.product_id AND p.tenant_id=r.tenant_id
         JOIN production_orders po ON po.id=r.order_id AND po.tenant_id=r.tenant_id
-        WHERE r.tenant_id=$1 AND r.assigned_to_user_id=$2 AND r.rework_status NOT IN ('closed','rejected','reinspection_passed')
+        WHERE r.tenant_id=$1 AND r.assigned_to_user_id=$2 AND r.rework_status NOT IN ('closed','rejected','reinspection_passed') AND po.status<>'cancelled'
         ORDER BY r.target_completion_date ASC NULLS LAST LIMIT 100`,[tenantId,userId])).rows;
-      const plans=(await c.query(`SELECT m.id,po.order_number,p.sku FROM manufacturing_plans m
+      const plans=(await c.query(`SELECT m.id,po.order_number,p.sku,p.id product_id FROM manufacturing_plans m
         JOIN production_order_items oi ON oi.id=m.order_item_id AND oi.tenant_id=m.tenant_id
         JOIN production_orders po ON po.id=oi.order_id AND po.tenant_id=m.tenant_id
         JOIN products p ON p.id=m.product_id AND p.tenant_id=m.tenant_id
-        WHERE m.tenant_id=$1 AND m.assigned_to=$2 AND EXISTS (
+        WHERE m.tenant_id=$1 AND m.assigned_to=$2 AND po.status NOT IN ('completed','cancelled') AND EXISTS (
           SELECT 1 FROM generate_subscripts(m.steps,1) n WHERE coalesce((
             SELECT e.outcome FROM manufacturing_events e WHERE e.tenant_id=$1 AND e.plan_id=m.id AND e.step_index=n-1
             ORDER BY e.recorded_at DESC,e.id DESC LIMIT 1),'fail')='fail')
         ORDER BY m.created_at DESC LIMIT 100`,[tenantId,userId])).rows;
-      const actions=(await c.query(`SELECT a.id,a.description,a.due_date,q.title FROM quality_case_actions a
+      const actions=(await c.query(`SELECT a.id,a.case_id,a.description,a.due_date::text,q.title,q.product_id FROM quality_case_actions a
         JOIN quality_cases q ON q.id=a.case_id AND q.tenant_id=a.tenant_id
         WHERE a.tenant_id=$1 AND a.owner_id=$2 AND a.completed_at IS NULL AND q.status IN ('open','assigned')
         ORDER BY a.due_date LIMIT 100`,[tenantId,userId])).rows;
-      return reply({inspections,approvals,rework,plans,actions});
+      return reply({inspections,approvals,rework,plans,actions,complaints,stageTasks,completionSummary});
     }
     if(view==="trace"){
       if(!q)return reply({lines:[]});
@@ -87,10 +123,10 @@ export async function GET(req:NextRequest){
         FROM production_order_items oi JOIN production_orders po ON po.id=oi.order_id AND po.tenant_id=oi.tenant_id
         JOIN products p ON p.id=oi.product_id AND p.tenant_id=oi.tenant_id
         LEFT JOIN manufacturing_plans m ON m.order_item_id=oi.id AND m.tenant_id=oi.tenant_id
-        WHERE oi.tenant_id=$1 AND concat_ws(' ',po.order_number,p.sku,p.name,oi.batch_number) ILIKE '%'||$4||'%'
+        WHERE oi.tenant_id=$1 AND concat_ws(' ',po.order_number,p.sku,p.name,oi.batch_number) ILIKE $4 ESCAPE '\\'
         AND ($2::boolean OR EXISTS(SELECT 1 FROM qc_inspections i WHERE i.tenant_id=$1 AND i.order_item_id=oi.id AND (${scope}))
           OR m.assigned_to=$3)
-        ORDER BY po.created_at DESC LIMIT 100`,[tenantId,all,userId,q])).rows;
+        ORDER BY po.created_at DESC LIMIT 100`,[tenantId,all,userId,qLike])).rows;
       return reply({lines});
     }
     if(view==="history"){
@@ -103,8 +139,9 @@ export async function GET(req:NextRequest){
         JOIN production_orders po ON po.id=i.order_id AND po.tenant_id=i.tenant_id
         LEFT JOIN rework_orders r ON r.defect_id=d.id AND r.tenant_id=d.tenant_id
         LEFT JOIN quality_cases qc ON qc.defect_id=d.id AND qc.tenant_id=d.tenant_id AND qc.kind='capa'
-        WHERE d.tenant_id=$1 AND p.sku ILIKE '%'||$2||'%' AND i.status IN ('submitted','under_review','approved','rework_required','rejected','completed')
-        ORDER BY d.created_at DESC LIMIT 200`,[tenantId,q])).rows;
+        WHERE d.tenant_id=$1 AND p.sku ILIKE $2 ESCAPE '\\' AND i.status IN ('submitted','under_review','approved','rework_required','rejected','completed')
+          AND ($3::boolean OR ${all?"true":assignedInspectionScope(roleId,4,"i")})
+        ORDER BY d.created_at DESC LIMIT 200`,all?[tenantId,qLike,true]:[tenantId,qLike,false,userId])).rows;
       return reply({history});
     }
     if(view==="suppliers"||view==="metrics"){

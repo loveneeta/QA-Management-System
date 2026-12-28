@@ -6,8 +6,12 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3000",
+    "start": "next start -p ${PORT:-3000}",
     "lint": "next lint",
+    "phone": "tsx scripts/phone.ts",
+    "practice:fill": "node --env-file=.env.local --import tsx scripts/seed_practice.ts",
+    "online:setup": "tsx scripts/online_setup.ts",
+    "online:check": "tsx scripts/online_check.ts",
     "db:setup": "tsx scripts/setup_db.ts",
     "test:security": "tsx tests/m1_security.test.ts",
     "test:m2": "tsx tests/m2_company_user.test.ts",
@@ -18,7 +22,7 @@
     "test:m7": "tsx tests/m7_midline_qc.test.ts",
     "test:m8": "tsx tests/m8_final_qc_dispatch.test.ts",
     "test:m9": "tsx tests/m9_dashboard_reporting.test.ts",
-    "test": "tsx tests/m1_security.test.ts && tsx tests/m2_company_user.test.ts && tsx tests/m3_products_orders_cad.test.ts && tsx tests/m4_inline_qc.test.ts && tsx tests/m5_camera_evidence.test.ts && tsx tests/m6_rework.test.ts && tsx tests/m7_midline_qc.test.ts && tsx tests/m8_final_qc_dispatch.test.ts && tsx tests/m9_dashboard_reporting.test.ts && tsx tests/m10_security_performance_launch.test.ts && tsx tests/m11_dispatch_verification.test.ts && tsx tests/m11_reporting_verification.test.ts && tsx tests/m12_manufacturing_stages.test.ts && tsx tests/m12_storage_provider.test.ts && tsx tests/m13_factory_acceptance.test.ts && tsx tests/m14_senior_management_walkthrough.test.ts && tsx tests/m15_senior_qa_uat_isolation.test.ts",
+    "test": "tsx tests/m1_security.test.ts && tsx tests/m2_company_user.test.ts && tsx tests/m3_products_orders_cad.test.ts && tsx tests/m4_inline_qc.test.ts && tsx tests/m5_camera_evidence.test.ts && tsx tests/m6_rework.test.ts && tsx tests/m7_midline_qc.test.ts && tsx tests/m8_final_qc_dispatch.test.ts && tsx tests/m9_dashboard_reporting.test.ts && tsx tests/m10_security_performance_launch.test.ts && tsx tests/m11_dispatch_verification.test.ts && tsx tests/m11_reporting_verification.test.ts && tsx tests/m12_manufacturing_stages.test.ts && tsx tests/m12_storage_provider.test.ts && tsx tests/m13_factory_acceptance.test.ts && tsx tests/m14_senior_management_walkthrough.test.ts && tsx tests/m15_senior_qa_uat_isolation.test.ts && tsx tests/m16_security_hardening.test.ts && tsx tests/m17_ops_checklists_costs_roles.test.ts && tsx tests/m18_ui_gaps.test.ts && tsx tests/m19_signatures_boards.test.ts && tsx tests/m20_inline_midline_process.test.ts && tsx tests/m21_workflow_audit.test.ts && tsx tests/m22_reports_pictures_quick.test.ts && tsx tests/m23_roles.test.ts && tsx tests/m24_complaints.test.ts && tsx tests/m25_scale_lots.test.ts && tsx tests/m26_lot_sampling.test.ts && tsx tests/m27_end_to_end.test.ts && tsx tests/m28_everything_editable.test.ts && tsx tests/m29_security_iso_speed.test.ts && tsx tests/m30_requirements.test.ts",
     "test:m10": "tsx tests/m10_security_performance_launch.test.ts",
     "test:m11": "tsx tests/m11_dispatch_verification.test.ts && tsx tests/m11_reporting_verification.test.ts",
     "test:m12": "tsx tests/m12_manufacturing_stages.test.ts && tsx tests/m12_storage_provider.test.ts",
@@ -27,8 +31,29 @@
     "test:m13": "tsx tests/m13_factory_acceptance.test.ts",
     "test:m14": "tsx tests/m14_senior_management_walkthrough.test.ts",
     "test:m15": "tsx tests/m15_senior_qa_uat_isolation.test.ts",
+    "test:m16": "tsx tests/m16_security_hardening.test.ts",
+    "test:m17": "tsx tests/m17_ops_checklists_costs_roles.test.ts",
+    "test:m18": "tsx tests/m18_ui_gaps.test.ts",
+    "test:m19": "tsx tests/m19_signatures_boards.test.ts",
+    "test:m20": "tsx tests/m20_inline_midline_process.test.ts",
+    "test:m21": "tsx tests/m21_workflow_audit.test.ts",
+    "test:m22": "tsx tests/m22_reports_pictures_quick.test.ts",
+    "test:m23": "tsx tests/m23_roles.test.ts",
+    "test:m24": "tsx tests/m24_complaints.test.ts",
+    "test:m25": "tsx tests/m25_scale_lots.test.ts",
+    "test:m26": "tsx tests/m26_lot_sampling.test.ts",
+    "test:m27": "tsx tests/m27_end_to_end.test.ts",
+    "test:m28": "tsx tests/m28_everything_editable.test.ts",
+    "test:m29": "tsx tests/m29_security_iso_speed.test.ts",
+    "test:m30": "tsx tests/m30_requirements.test.ts",
     "db:migrate:quality": "tsx scripts/migrate_quality.ts",
     "db:migrate:manufacturing": "tsx scripts/migrate_manufacturing.ts",
+    "db:migrate:governance": "tsx scripts/migrate_governance.ts",
+    "db:migrate:operations": "tsx --env-file=.env.local scripts/migrate_operations.ts",
+    "db:migrate:scope": "tsx --env-file=.env.local scripts/migrate_scope.ts",
+    "db:migrate:work": "tsx --env-file=.env.local scripts/migrate_work.ts",
+    "db:migrate:quality-system": "tsx --env-file=.env.local scripts/migrate_quality_system.ts",
+    "db:migrate:sampling": "tsx --env-file=.env.local scripts/migrate_sampling.ts",
     "db:migrate:features": "tsx scripts/migrate_features.ts"
   },
   "dependencies": {
@@ -43,6 +68,7 @@
     "@opentelemetry/sdk-logs": "^0.223.3",
     "@vercel/otel": "^2.3.0",
     "drizzle-orm": "0.45.4",
+    "exceljs": "^4.4.0",
     "fflate": "^0.8.4",
     "lucide-react": "^1.68.0",
     "next": "15.5.29",
@@ -79,6 +105,13 @@
     "esbuild@0.28.2": true
   },
   "overrides": {
-    "postcss": "$postcss"
+    "postcss": "$postcss",
+    "exceljs": {
+      "unzipper": "0.12.5",
+      "uuid": "11.1.1"
+    }
+  },
+  "engines": {
+    "node": ">=20.12"
   }
 }

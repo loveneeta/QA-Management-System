@@ -1,426 +1,235 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Check, Pause, Plus } from "lucide-react";
+import { Dialog } from "@/components/Dialog";
+import { ProductPhoto } from "@/components/ProductPhoto";
 import { hardwareChecks, hardwareKinds, stageLabels, stageTopics } from "@/lib/manufacturing";
+import type { Gate, LineProcess } from "@/lib/qc/line-process";
 import { RoutingFields, emptyRouting } from "./RoutingFields";
+import { findProducts } from "@/lib/pickers";
+import { RecordForm, sendJson } from "@/components/RecordForm";
 import { SearchSelect } from "./SearchSelect";
 
-type Plan = { id:string; order_item_id:string; product_id:string; product_name:string; sku:string;
-  order_number:string; sourcing:string; entry_stage:string; supplier_name:string|null; steps:string[];
-  assigned_to:string|null; assigned_name:string|null };
-type RecordRow = { id:string; plan_id:string; step_index:number; outcome:string; notes:string;
-  recorded_by?:string;
-  root_cause:string|null; correction:string|null; verification:string|null; recorded_at:string;
-  nonconformance?:{disposition:string;quantity:number;location:string}|null;
-  checklist?:{reference:string;items:{topic:string;result:string}[]} };
-type Lot = { id:string; plan_id:string; kind:string; item_name:string; supplier_name:string; batch:string;
-  quantity:number; specification:string; expiry_date:string|null };
-type CheckRow = Omit<RecordRow,"plan_id"|"step_index"> & {hardware_id:string; checks:boolean[]};
-type Data = { plans:Plan[]; events:RecordRow[]; hardware:Lot[]; checks:CheckRow[];
-  unrouted:{id:string;product_id:string;order_number:string;sku:string;product_name:string}[];hasMoreUnrouted:boolean;
-  finals:{id:string;order_item_id:string;inspection_number:string}[]; users:{id:string;full_name:string}[];
-  templates:{id:string;product_id:string;stage:string;version:number;reference:string;topics:string[]}[];
-  next:Record<string,number>; hasMore:boolean; permissions:{manage:boolean;manageRoutes:boolean;approve:boolean;record:boolean;recordAll:boolean;claim:boolean;manageTemplates:boolean;manageSuppliers:boolean;userId:string} };
-const field="block w-full border border-qa-border bg-white px-3 py-2 text-sm";
-const button="border border-qa-border bg-white px-4 py-2 text-sm font-semibold text-qa-navy disabled:opacity-50";
-const primary="border border-blue-700 bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
-const label="block space-y-1 text-sm font-semibold";
-function mergeData(a:Data,b:Data):Data {
-  return {...b,plans:[...a.plans,...b.plans],events:[...a.events,...b.events],
-    hardware:[...a.hardware,...b.hardware],checks:[...a.checks,...b.checks],finals:[...a.finals,...b.finals],
-    templates:[...a.templates,...b.templates.filter(t=>!a.templates.some(x=>x.id===t.id))],
-    next:{...a.next,...b.next}};
+type Containment = { disposition: string; quantity: number; location: string };
+type Plan = { id: string; order_item_id: string; product_id: string; product_name: string; sku: string; order_number: string; sourcing: string; entry_stage: string; supplier_name: string | null;
+  steps: string[]; assigned_to: string | null; assigned_name: string | null; assigned_stages: string[]; process?: LineProcess };
+type Outcome = { id: string; outcome: string; notes: string; recorded_by?: string; root_cause: string | null; correction: string | null; verification: string | null; recorded_at: string; nonconformance?: Containment | null };
+type StepEvent = Outcome & { plan_id: string; step_index: number; inspection_id?: string | null; checklist?: { reference: string; items: { topic: string; result: string }[] } };
+type Lot = { id: string; plan_id: string; kind: string; item_name: string; supplier_name: string; batch: string; quantity: number; specification: string; expiry_date: string | null };
+type LotCheck = Outcome & { hardware_id: string };
+type Template = { id: string; product_id: string; stage: string; version: number; reference: string; topics: string[] };
+type Unrouted = { id: string; product_id: string; order_number: string; sku: string; product_name: string };
+type Data = { plans: Plan[]; events: StepEvent[]; hardware: Lot[]; checks: LotCheck[]; unrouted: Unrouted[]; hasMoreUnrouted: boolean; hasMore: boolean; templates: Template[]; next: Record<string, number>;
+  finals: { id: string; order_item_id: string; inspection_number: string }[]; users: { id: string; full_name: string }[];
+  permissions: { manage: boolean; manageRoutes: boolean; approve: boolean; record: boolean; recordAll: boolean; claim: boolean; manageTemplates: boolean; manageSuppliers: boolean; userId: string } };
+type Supplier = { id: string; name: string; contact: string | null };
+type Tab = "work" | "suppliers" | "setup";
+type Save = (payload: unknown, done?: string) => Promise<boolean>;
+
+const NAMES: Record<string, string> = { in_house: "Made in house", outsource: "Made by supplier", raw_material: "from raw material", component: "from components", assembly: "from assembly", supplier: "",
+  hinge: "Hinge", screw: "Screw", adhesive: "Adhesive", sealant: "Sealant", slide: "Drawer slide", handle: "Handle", connector: "Connector", other: "Other", red_bin: "Red bin", quarantine: "Quarantine", rework: "Rework", reject: "Reject" };
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const text = (fd: FormData, key: string) => String(fd.get(key) || "").trim() || undefined;
+const containment = (fd: FormData) => (fd.get("disposition") ? { disposition: fd.get("disposition"), quantity: Number(fd.get("affectedQuantity")), location: fd.get("location") } : undefined);
+const correction = (fd: FormData) => ({ rootCause: text(fd, "rootCause"), correction: text(fd, "correction"), verification: text(fd, "verification") });
+
+const FailureFields = () => <fieldset className="checks"><legend>Keep the bad pieces apart</legend><div className="form-grid">
+  <label className="field">Where do they go?<select name="disposition" required><option value="">Choose</option>{["red_bin", "quarantine", "rework", "reject"].map((v) => <option key={v} value={v}>{NAMES[v]}</option>)}</select></label>
+  <label className="field">How many pieces?<input name="affectedQuantity" type="number" required min={1}/></label>
+  <label className="field is-wide">Location or tag<input name="location" required placeholder="Bin 4, near assembly"/></label></div></fieldset>;
+const CorrectionFields = () => <fieldset className="checks"><legend>This step failed before</legend>
+  <label className="field">What caused it?<textarea name="rootCause" rows={2} required/></label><label className="field">What was corrected?<textarea name="correction" rows={2} required/></label>
+  <label className="field">How do you know it works now?<textarea name="verification" rows={2} required/></label></fieldset>;
+
+function Record({ title, row }: { title: string; row: Outcome & Partial<StepEvent> }) {
+  return <li className={`log is-${row.outcome}`}><strong>{title}: {row.outcome === "na" ? "not needed" : row.outcome === "pass" ? "passed" : "failed"}</strong><small>{new Date(row.recorded_at).toLocaleString()}</small><p>{row.notes}</p>
+    {row.inspection_id && <p><Link href={`/qc/inspection/${row.inspection_id}`}>Open inspection</Link></p>}
+    {row.nonconformance && <p>{NAMES[row.nonconformance.disposition]}: {row.nonconformance.quantity} pieces, {row.nonconformance.location}</p>}
+    {row.root_cause && <p>Cause: {row.root_cause}. Correction: {row.correction}. Verified: {row.verification}</p>}
+    {!!row.checklist?.items?.length && <details><summary>Checklist ({row.checklist.reference})</summary><ul>{row.checklist.items.map((i, n) => <li key={n}>{i.topic}: {i.result === "na" ? "N/A" : i.result}</li>)}</ul></details>}</li>;
 }
-const names:Record<string,string>={in_house:"In house",outsource:"Outsourced",raw_material:"Raw material",
-  component:"Component",assembly:"Assembly",supplier:"Supplier",hinge:"Hinge",screw:"Screw",
-  adhesive:"Adhesive / Fevicol",sealant:"Sealant",slide:"Drawer slide",handle:"Handle",connector:"Connector",other:"Other"};
-const resolutionFields = (required:boolean) => <fieldset className="space-y-2 border border-qa-border p-3">
-  <legend className="px-1 text-sm font-semibold">Corrective action {required ? "(required)" : "(if resolving a failure)"}</legend>
-  {["rootCause","correction","verification"].map((key,i)=><label className={label} key={key}>
-    {["Confirmed root cause","Correction performed","Verification evidence / result"][i]}
-    <textarea className={field} name={key} required={required} rows={2}/>
-  </label>)}
-</fieldset>;
-function resolution(fd:FormData) {
-  return Object.fromEntries(["rootCause","correction","verification"].map(k=>[k,String(fd.get(k)||"").trim()||undefined]));
+
+/** Inline and midline steps close on the inspection result, so there is nothing to fill in here. */
+function GateStep({ stage, plan, gate, index, busy, save }: { stage: "inline" | "midline"; plan: Plan; gate: Gate; index: number; busy: boolean; save: Save }) {
+  const p = plan.process!, name = stage === "inline" ? "Inline" : "Midline", board = stage === "inline" ? "/qc/inline" : "/workspace/midline_qc";
+  const passed = gate.status === "passed" && !gate.drawingChanged;
+  return <div className="space-y-3"><p>{passed ? `${gate.inspectionNumber} passed. Close this step to move the line on.` : gate.status === "not_started" ? (p.blocked[stage] || `Start ${name} QC for this line.`) : (stage === "inline" ? p.blocked.midline : p.blocked.final) || `${name} QC is not finished.`}</p>
+    <div className="actions">{passed ? <button type="button" className="btn is-primary" disabled={busy} onClick={() => void save({ action: "step", planId: plan.id, stepIndex: index, outcome: "pass", reference: gate.inspectionNumber, notes: `${name} inspection ${gate.inspectionNumber} approved`,
+      checkResults: (stageTopics[stage] || []).map(() => "pass") }, `${name} step closed.`)}>Close {name.toLowerCase()} step</button> : null}
+      <Link className={passed ? "btn" : "btn is-primary"} href={gate.inspectionId && !passed && gate.status !== "repeat" ? `/qc/inspection/${gate.openReinspectionId || gate.inspectionId}` : gate.inspectionId && passed ? `/qc/inspection/${gate.inspectionId}` : board}>{gate.inspectionId && gate.status !== "repeat" && !gate.drawingChanged ? "Open inspection" : `Go to ${name} QC`}</Link></div></div>;
 }
-function ContainmentFields() {
-  return <fieldset className="space-y-2 border border-red-200 bg-red-50 p-3">
-    <legend className="px-1 text-sm font-semibold">Nonconformance containment</legend>
-    <label className={label}>Disposition<select className={field} name="disposition" required defaultValue="">
-      <option value="">Select disposition</option><option value="red_bin">Red bin / segregated</option>
-      <option value="quarantine">Quarantine</option><option value="rework">Rework</option><option value="reject">Reject</option>
-    </select></label>
-    <label className={label}>Affected quantity<input className={field} name="affectedQuantity" type="number" min="1" required/></label>
-    <label className={label}>Location or containment reference<input className={field} name="location" required/></label>
-  </fieldset>;
+
+function StepForm({ plan, step, index, template, failed, finals, busy, save }: { plan: Plan; step: string; index: number; template?: Template; failed: boolean; finals: Data["finals"]; busy: boolean; save: Save }) {
+  const topics = step === "hardware" ? [] : template?.topics || stageTopics[step] || [];
+  const [results, setResults] = useState<string[]>(topics.map(() => ""));
+  const outcome = results.includes("fail") ? "fail" : "pass", complete = results.every(Boolean) && results.some((r) => r !== "na");
+  const mine = finals.filter((f) => f.order_item_id === plan.order_item_id);
+  if (step === "final" && !mine.length) return <div className="space-y-3"><p>This step closes by itself when Final QC is approved.</p><Link className="btn is-primary" href="/workspace/final_qc">Go to Final QC</Link></div>;
+  return <form className="space-y-4" onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+    void save({ action: "step", planId: plan.id, stepIndex: index, outcome, notes: fd.get("notes"), reference: fd.get("reference"), checkResults: results, templateId: template?.id, inspectionId: text(fd, "inspectionId"), nonconformance: containment(fd), ...correction(fd) },
+      outcome === "pass" ? "Step passed." : "Failure recorded. The line is on hold."); }}>
+    <ul className="check-list">{topics.map((topic, i) => <li key={topic + i} className={results[i] ? `is-${results[i]}` : undefined}><div className="check-name"><strong>{topic}</strong></div>
+      <div className="results" role="group" aria-label={`Result for ${topic}`}>{(["pass", "fail", "na"] as const).map((r) => <button key={r} type="button" className={`is-${r}`} aria-pressed={results[i] === r} onClick={() => setResults((all) => all.map((v, n) => (n === i ? r : v)))}>{r === "na" ? "N/A" : r === "pass" ? "Pass" : "Fail"}</button>)}</div></li>)}</ul>
+    {step === "final" && <label className="field">Approved Final QC<select name="inspectionId" required defaultValue={mine[0]?.id}>{mine.map((f) => <option key={f.id} value={f.id}>{f.inspection_number}</option>)}</select></label>}
+    <div className="form-grid"><label className="field is-wide">Drawing or specification used<input name="reference" required defaultValue={template?.reference || ""}/></label>
+      <label className="field is-wide">Notes<textarea name="notes" rows={2} required placeholder="What you saw. Explain anything marked N/A."/></label></div>
+    {outcome === "fail" && <FailureFields/>}{failed && outcome === "pass" && complete && <CorrectionFields/>}
+    <button className={outcome === "fail" ? "btn is-danger" : "btn is-primary"} disabled={busy || !complete}>{busy ? "Saving…" : !complete ? "Mark every check first" : outcome === "fail" ? "Record failure and hold the line" : "Pass this step"}</button></form>;
 }
-function containment(fd:FormData) {
-  return fd.get("disposition")?{disposition:fd.get("disposition"),quantity:Number(fd.get("affectedQuantity")),location:fd.get("location")}:undefined;
-}
-function HistoryEntry({title,row}:{title:string;row:{outcome:string;notes:string;root_cause:string|null;
-  correction:string|null;verification:string|null;recorded_at:string;checklist?:RecordRow["checklist"];nonconformance?:RecordRow["nonconformance"]}}) {
-  return <div className="border-l-2 border-blue-600 bg-slate-50 p-3 text-sm">
-    <strong>{title} · {row.outcome.toUpperCase()}</strong>
-    <div className="text-xs text-slate-600">{new Date(row.recorded_at).toLocaleString()}</div>
-    <p className="mt-1 whitespace-pre-wrap">{row.notes}</p>
-    {row.nonconformance&&<p><b>Containment:</b> {row.nonconformance.disposition.replaceAll("_"," ")} · Qty {row.nonconformance.quantity} · {row.nonconformance.location}</p>}
-    {row.checklist?.reference&&<p><b>Specification:</b> {row.checklist.reference}</p>}
-    {row.checklist?.items?.map((item,i)=><p key={i}>{item.topic}: {item.result.toUpperCase()}</p>)}
-    {row.root_cause && <p><b>Root cause:</b> {row.root_cause}</p>}
-    {row.correction && <p><b>Correction:</b> {row.correction}</p>}
-    {row.verification && <p><b>Verified:</b> {row.verification}</p>}
+
+function HardwareStep({ plan, index, open, lots, checks, suppliers, canRecord, canAdd, failed, busy, save }: { plan: Plan; index: number; open: boolean; lots: Lot[]; checks: LotCheck[]; suppliers: Supplier[]; canRecord: boolean; canAdd: boolean; failed: boolean; busy: boolean; save: Save }) {
+  const [adding, setAdding] = useState(false);
+  const [checking, setChecking] = useState<Lot | null>(null);
+  const [editing, setEditing] = useState<Lot | null>(null);
+  const [ticks, setTicks] = useState<boolean[]>([]);
+  const [supplier, setSupplier] = useState("");
+  const last = (lot: Lot) => checks.filter((c) => c.hardware_id === lot.id).at(-1);
+  const ready = lots.length > 0 && lots.every((l) => last(l)?.outcome === "pass"), good = ticks.length > 0 && ticks.every(Boolean);
+  const close = (outcome: "pass" | "na") => (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+    void save({ action: "step", planId: plan.id, stepIndex: index, outcome, reference: "Hardware lots", notes: outcome === "na" ? fd.get("notes") : `${lots.length} hardware ${lots.length === 1 ? "lot" : "lots"} accepted`, checkResults: [], ...correction(fd) }, "Hardware step closed."); };
+  return <div className="space-y-4">
+    {!lots.length && <p>No hardware registered. Add each lot of hinges, screws, glue and fittings used on this line.</p>}
+    <ul className="record-list">{lots.map((l) => { const c = last(l); return <li key={l.id} className="record-row"><span><strong>{l.item_name}</strong><small>{NAMES[l.kind]} · {l.supplier_name} · Batch {l.batch} · {l.quantity}{l.expiry_date ? ` · Expires ${l.expiry_date.slice(0, 10)}` : ""}</small><small>{l.specification}</small></span>
+      <span className="record-end"><span className={`pill is-${c?.outcome === "pass" ? "ok" : c ? "bad" : "warn"}`}>{c?.outcome === "pass" ? "Accepted" : c ? "Failed" : "To check"}</span>
+        {open && !c && (canRecord || canAdd) && <><button type="button" className="btn" onClick={() => { setSupplier(suppliers.find((s) => s.name === l.supplier_name)?.id || ""); setEditing(l); setAdding(true); }}>Edit</button><button type="button" className="btn" disabled={busy} onClick={() => { if (window.confirm(`Remove ${l.item_name}?`)) void save({ action: "hardware_remove", planId: plan.id, hardwareId: l.id }, "Hardware lot removed."); }}>Remove</button></>}
+        {open && canRecord && c?.outcome !== "pass" && <button type="button" className="btn" onClick={() => { setChecking(l); setTicks(hardwareChecks(l.kind).map(() => false)); }}>Check</button>}</span></li>; })}</ul>
+    {open && <div className="actions">{(canRecord || canAdd) && <button type="button" className={lots.length ? "btn" : "btn is-primary"} onClick={() => { setEditing(null); setSupplier(""); setAdding(true); }}><Plus size={16}/>Add hardware lot</button>}</div>}
+    {open && canRecord && ready && <form className="space-y-3" onSubmit={close("pass")}>{failed && <CorrectionFields/>}<button className="btn is-primary" disabled={busy}><Check size={16}/>All hardware accepted, close step</button></form>}
+    {open && canRecord && !lots.length && <details><summary>This line uses no hardware</summary><form className="mt-3 space-y-3" onSubmit={close("na")}><label className="field">Reason<input name="notes" required/></label><button className="btn" disabled={busy}>Skip hardware</button></form></details>}
+    {adding && <Dialog title={editing ? "Edit hardware lot" : "Add hardware lot"} onClose={() => setAdding(false)}><form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+      if (await save({ action: "hardware", planId: plan.id, hardwareId: editing?.id, kind: fd.get("kind"), itemName: fd.get("itemName"), supplierId: supplier, batch: fd.get("batch"), quantity: Number(fd.get("quantity")), specification: fd.get("specification"), expiryDate: text(fd, "expiryDate") }, editing ? "Hardware lot saved." : "Hardware lot added.")) { setAdding(false); setSupplier(""); } }}>
+      <div className="form-grid"><label className="field">Type<select name="kind" defaultValue={editing?.kind}>{hardwareKinds.map((k) => <option key={k} value={k}>{NAMES[k]}</option>)}</select></label><label className="field">Item or grade<input name="itemName" required defaultValue={editing?.item_name}/></label>
+        <label className="field">Batch or lot<input name="batch" required defaultValue={editing?.batch}/></label><label className="field">Quantity<input name="quantity" type="number" required min={1} defaultValue={editing?.quantity}/></label></div>
+      <SearchSelect label="Supplier" required value={supplier} onChange={setSupplier} options={suppliers.map((s) => ({ value: s.id, label: s.name }))}/>{!suppliers.length && <p className="hint">Add a supplier in the Suppliers tab first.</p>}
+      <label className="field">Specification<textarea name="specification" rows={2} required defaultValue={editing?.specification}/></label><label className="field">Expiry date (glue and sealant)<input name="expiryDate" type="date" defaultValue={editing?.expiry_date?.slice(0, 10) || ""}/></label>
+      <div className="actions"><button className="btn is-primary" disabled={busy || !supplier}>{editing ? "Save lot" : "Add lot"}</button><button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button></div></form></Dialog>}
+    {checking && <Dialog title={`Check ${checking.item_name}`} onClose={() => setChecking(null)}><form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+      if (await save({ action: "hardware_check", planId: plan.id, hardwareId: checking.id, outcome: good ? "pass" : "fail", checks: ticks, notes: fd.get("notes"), nonconformance: containment(fd), ...correction(fd) }, good ? "Lot accepted." : "Lot failed.")) setChecking(null); }}>
+      <fieldset className="checks"><legend>Tick what meets the specification</legend>{hardwareChecks(checking.kind).map((c, i) => <label key={c}><input type="checkbox" checked={!!ticks[i]} onChange={(e) => setTicks((t) => t.map((v, n) => (n === i ? e.target.checked : v)))}/>{c}</label>)}</fieldset>
+      <label className="field">Notes<textarea name="notes" rows={2} required/></label>{!good && <FailureFields/>}{good && last(checking)?.outcome === "fail" && <CorrectionFields/>}
+      <div className="actions"><button className={good ? "btn is-primary" : "btn is-danger"} disabled={busy}>{good ? "Accept lot" : "Fail lot"}</button><button type="button" className="btn" onClick={() => setChecking(null)}>Cancel</button></div></form></Dialog>}
   </div>;
 }
 
 export function ManufacturingWorkspace() {
-  const [data,setData]=useState<Data|null>(null);
-  const [tab,setTab]=useState<"queue"|"hardware"|"history"|"setup"|"suppliers">("queue");
-  const [suppliers,setSuppliers]=useState<{id:string;name:string;contact:string|null}[]>([]);
-  const [planId,setPlanId]=useState("");
-  const [search,setSearch]=useState("");
-  const [query,setQuery]=useState("");
-  const [history,setHistory]=useState<Data|null>(null);
-  const [revision,setRevision]=useState(0);
-  const [error,setError]=useState("");
-  const [notice,setNotice]=useState("");
-  const [busy,setBusy]=useState(false);
-  const [lotId,setLotId]=useState("");
-  const [lotSupplier,setLotSupplier]=useState("");
-  const [lotChecks,setLotChecks]=useState<boolean[]>([]);
-  const [outcome,setOutcome]=useState("pass");
-  const [routing,setRouting]=useState(emptyRouting);
-  const [products,setProducts]=useState<{id:string;sku:string;name:string}[]>([]);
-  const [setupProduct,setSetupProduct]=useState("");
-  const [setupStage,setSetupStage]=useState("raw_material");
-  const [setupTemplates,setSetupTemplates]=useState<Data["templates"]>([]);
-  const load=useCallback(async()=>{
-    const r=await fetch("/api/manufacturing?"+new URLSearchParams({q:query})); const d=await r.json();
-    if(!r.ok) throw new Error(d.error||"Could not load manufacturing QC.");
-    setData(d);
-    const catalog=await fetch("/api/manufacturing?catalog=suppliers");
-    if(catalog.ok)setSuppliers((await catalog.json()).suppliers||[]);
-  },[query]);
-  useEffect(()=>{load().catch(e=>setError(e.message));},[load]);
-  useEffect(()=>{const params=new URLSearchParams(window.location.search);
-    if(params.get("view")==="suppliers")setTab("suppliers");
-    if(params.get("planId"))setPlanId(params.get("planId")!);
-    if(params.get("search"))setSearch(params.get("search")!);
-  },[]);
-  useEffect(()=>{const timer=setTimeout(()=>setQuery(search.trim()),250);return ()=>clearTimeout(timer);},[search]);
-  useEffect(()=>{
-    if(!data?.permissions.manageTemplates)return;
-    fetch("/api/products").then(async r=>{if(r.ok)setProducts((await r.json()).products||[]);}).catch(()=>{});
-  },[data?.permissions.manageTemplates]);
-  useEffect(()=>{
-    if(!setupProduct)return;
-    let cancelled=false;
-    fetch("/api/manufacturing?"+new URLSearchParams({productId:setupProduct})).then(async r=>{
-      const d=await r.json();if(!r.ok)throw new Error(d.error);if(!cancelled)setSetupTemplates(d.templates||[]);
-    }).catch(e=>{if(!cancelled)setError(e.message);});
-    return ()=>{cancelled=true;};
-  },[setupProduct,revision]);
-  const selectedProduct=data?.unrouted.find(p=>"unrouted:"+p.id===planId)?.product_id||
-    data?.plans.find(p=>p.id===planId)?.product_id||data?.plans[0]?.product_id||data?.unrouted[0]?.product_id;
-  useEffect(()=>{
-    if(tab!=="history"||!selectedProduct){setHistory(null);return;}
-    let cancelled=false;
-    setHistory(null);
-    fetch("/api/manufacturing?"+new URLSearchParams({productId:selectedProduct})).then(async r=>{
-      const d=await r.json(); if(!r.ok)throw new Error(d.error); if(!cancelled)setHistory(d);
-    }).catch(e=>{if(!cancelled)setError(e.message);});
-    return ()=>{cancelled=true;};
-  },[tab,selectedProduct,revision]);
-  async function more(historyPage=false) {
-    const source=historyPage?history:data;
-    if(!source)return;
-    setBusy(true);
+  const [data, setData] = useState<Data | null>(null);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [tab, setTab] = useState<Tab>("work");
+  const [selected, setSelected] = useState("");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [routing, setRouting] = useState(emptyRouting);
+  const [supplierOpen, setSupplierOpen] = useState<Supplier | null>(null);
+  const [replanning, setReplanning] = useState(false);
+  const [opened, setOpened] = useState<number | null>(null);
+  const [history, setHistory] = useState<{ productId: string; data: Data } | null>(null);
+  const [setup, setSetup] = useState({ product: "", stage: "raw_material" });
+  const [setupTemplates, setSetupTemplates] = useState<Template[] | null>(null);
+
+  const load = useCallback(async () => {
+    const [r, s] = await Promise.all([fetch(`/api/manufacturing?${new URLSearchParams({ q: query })}`, { cache: "no-store" }), fetch("/api/manufacturing?catalog=suppliers", { cache: "no-store" })]);
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || "Manufacturing records could not be loaded.");
+    setData(d); if (s.ok) setSuppliers((await s.json()).suppliers || []);
+  }, [query]);
+  useEffect(() => { load().catch((e) => setError(message(e))); }, [load]);
+  useEffect(() => { const p = new URLSearchParams(window.location.search); if (p.get("view") === "suppliers") setTab("suppliers"); if (p.get("planId")) setSelected(p.get("planId")!); if (p.get("search")) { setSearch(p.get("search")!); setQuery(p.get("search")!); } }, []);
+  useEffect(() => { const t = setTimeout(() => setQuery(search.trim()), 250); return () => clearTimeout(t); }, [search]);
+  const loadTemplates = useCallback(async () => { if (!setup.product) return; const r = await fetch(`/api/manufacturing?${new URLSearchParams({ productId: setup.product })}`); const d = await r.json(); if (!r.ok) throw new Error(d.error); setSetupTemplates(d.templates || []); }, [setup.product]);
+  useEffect(() => { setSetupTemplates(null); loadTemplates().catch((e) => setError(message(e))); }, [loadTemplates]);
+
+  const save: Save = async (payload, done = "Saved.") => {
+    setBusy(true); setError(""); setNotice("");
     try {
-      const params=new URLSearchParams({offset:String(source.plans.length),
-        ...(historyPage&&selectedProduct?{productId:selectedProduct}:{q:query})});
-      const r=await fetch("/api/manufacturing?"+params);const d=await r.json();
-      if(!r.ok)throw new Error(d.error);
-      if(historyPage)setHistory(mergeData(source,d));else setData(mergeData(source,d));
-    } catch(e){setError(e instanceof Error?e.message:"Could not load more.");}
-    finally{setBusy(false);}
+      const r = await fetch("/api/manufacturing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || "Not saved."); await load(); setOpened(null); setHistory(null); setNotice(done); return true;
+    } catch (e) { setError(message(e)); return false; } finally { setBusy(false); }
+  };
+  async function more() {
+    if (!data) return; setBusy(true);
+    try { const r = await fetch(`/api/manufacturing?${new URLSearchParams({ q: query, offset: String(data.plans.length) })}`); const d: Data & { error?: string } = await r.json(); if (!r.ok) throw new Error(d.error);
+      setData({ ...d, unrouted: data.unrouted, hasMoreUnrouted: data.hasMoreUnrouted, plans: [...data.plans, ...d.plans], events: [...data.events, ...d.events], hardware: [...data.hardware, ...d.hardware], checks: [...data.checks, ...d.checks], finals: [...data.finals, ...d.finals],
+        templates: [...data.templates, ...d.templates.filter((t) => !data.templates.some((x) => x.id === t.id))], next: { ...data.next, ...d.next } }); } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
-  async function save(payload:unknown) {
-    setBusy(true);setError("");setNotice("");
-    try {
-      const r=await fetch("/api/manufacturing",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-      const d=await r.json(); if(!r.ok) throw new Error(d.error||"Could not save.");
-      setNotice("Record saved."); await load(); setRevision(v=>v+1); return true;
-    } catch(e) {setError(e instanceof Error?e.message:"Could not save.");return false;}
-    finally {setBusy(false);}
-  }
-  if(!data) return <main><h1 className="text-2xl font-bold">Manufacturing QC</h1>
-    <p role={error?"alert":"status"}>{error||"Loading workspace…"}</p>
-    {error&&<button className={button} onClick={()=>{setError("");void load().catch(e=>setError(e.message));}}>Retry</button>}</main>;
-  const filtered=data.plans.filter(p=>(p.order_number+" "+p.sku+" "+p.product_name+" "+(p.supplier_name||"")).toLowerCase().includes(search.toLowerCase()));
-  const unrouted=data.unrouted.filter(p=>(p.order_number+" "+p.sku+" "+p.product_name).toLowerCase().includes(search.toLowerCase()));
-  const pending=unrouted.find(p=>"unrouted:"+p.id===planId)||(!filtered.length?unrouted[0]:undefined);
-  const plan=pending?undefined:filtered.find(p=>p.id===planId)||filtered[0];
-  const events=plan?data.events.filter(e=>e.plan_id===plan.id):[];
-  const lots=plan?data.hardware.filter(h=>h.plan_id===plan.id):[];
-  const next=plan?data.next[plan.id]:0;
-  const step=plan?.steps[next];
-  const template=data.templates.find(t=>t.product_id===plan?.product_id&&t.stage===step);
-  const topics=!step||step==="hardware"?[]:(template?.topics||stageTopics[step]||[]);
-  const canRecord=!!plan && data.permissions.record && (data.permissions.recordAll||plan.assigned_to===data.permissions.userId);
-  const needsManager=["assembly_verify","packing"].includes(step||"")&&!data.permissions.approve;
-  const ownAssembly=step==="assembly_verify"&&events.filter(e=>plan?.steps[e.step_index]==="assembly_fit"&&e.outcome==="pass").at(-1)?.recorded_by===data.permissions.userId;
-  const activeLot=lots.find(l=>l.id===lotId);
-  const failed=events.filter(e=>e.step_index===next).at(-1)?.outcome==="fail";
-  const lotFailed=data.checks.filter(c=>c.hardware_id===lotId).at(-1)?.outcome==="fail";
-  const completed=data.plans.reduce((n,p)=>n+data.next[p.id],0);
-  const firstPass=data.plans.reduce((n,p)=>n+p.steps.filter((_,i)=>data.events.find(e=>e.plan_id===p.id&&e.step_index===i)?.outcome==="pass").length,0);
-  const applicable=data.plans.reduce((n,p)=>n+p.steps.filter((_,i)=>{
-    const e=data.events.find(e=>e.plan_id===p.id&&e.step_index===i);return e&&e.outcome!=="na";
-  }).length,0);
-  const holds=data.plans.filter(p=>
-    data.events.filter(e=>e.plan_id===p.id&&e.step_index===data.next[p.id]).at(-1)?.outcome==="fail"||
-    (data.next[p.id]<=p.steps.indexOf("hardware")&&data.hardware.filter(h=>h.plan_id===p.id)
-      .some(h=>data.checks.filter(c=>c.hardware_id===h.id).at(-1)?.outcome==="fail"))).length;
-  const stageMetrics=Object.keys(stageLabels).map(stage=>{
-    const attempts=data.plans.flatMap(p=>{
-      const i=p.steps.indexOf(stage);
-      return i<0?[]:data.events.filter(e=>e.plan_id===p.id&&e.step_index===i);
-    });
-    const first=new Map<string,string>();
-    for(const e of attempts)if(!first.has(e.plan_id))first.set(e.plan_id,e.outcome);
-    const applicable=[...first.values()].filter(x=>x!=="na");
-    return {stage,attempted:applicable.length,passed:applicable.filter(x=>x==="pass").length};
-  }).filter(x=>x.attempted);
-  const choose=(id:string)=>{setPlanId(id);setLotId("");setLotChecks([]);setOutcome("pass");setRouting(emptyRouting());setError("");setNotice("");};
-  async function submitStep(e:FormEvent<HTMLFormElement>) {
-    e.preventDefault(); if(!plan)return; const form=e.currentTarget, fd=new FormData(form);
-    if(await save({action:"step",planId:plan.id,stepIndex:next,outcome,notes:fd.get("notes"),
-      reference:fd.get("reference"),checkResults:fd.getAll("checkResult"),templateId:template?.id,
-      inspectionId:fd.get("inspectionId")||undefined,nonconformance:containment(fd),...resolution(fd)})) {setOutcome("pass");form.reset();}
-  }
-  async function addLot(e:FormEvent<HTMLFormElement>) {
-    e.preventDefault(); if(!plan)return; const form=e.currentTarget, fd=new FormData(form);
-    if(await save({action:"hardware",planId:plan.id,kind:fd.get("kind"),itemName:fd.get("itemName"),
-      supplierId:fd.get("supplierId"),batch:fd.get("batch"),quantity:Number(fd.get("quantity")),
-      specification:fd.get("specification"),expiryDate:fd.get("expiryDate")||undefined})) {form.reset();setLotSupplier("");}
-  }
-  async function checkLot(e:FormEvent<HTMLFormElement>) {
-    e.preventDefault(); if(!plan||!activeLot)return; const fd=new FormData(e.currentTarget);
-    if(await save({action:"hardware_check",planId:plan.id,hardwareId:activeLot.id,
-      outcome:lotChecks.every(Boolean)&&lotChecks.length===hardwareChecks(activeLot.kind).length?"pass":"fail",
-      checks:lotChecks,notes:fd.get("notes"),nonconformance:containment(fd),...resolution(fd)})) {setLotId("");setLotChecks([]);}
-  }
-  return <main className="space-y-5">
-    <header className="space-y-1 border-b border-qa-border pb-4">
-      <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Furniture production</p>
-      <h1 className="text-3xl font-bold">Manufacturing QC</h1>
-      <p className="text-sm text-slate-600">Follow each order line from sourcing through packing, and retain the corrective history.</p>
-    </header>
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {[["Order lines",data.plans.length],["Checks completed",completed],["Open holds",holds],
-        ["First pass checks",applicable?Math.round(firstPass/applicable*100)+"%":"—"]].map(([k,v])=>
-        <div className="border border-qa-border bg-white p-3" key={k}><p className="text-sm text-slate-600">{k}</p><strong className="text-2xl">{v}</strong></div>)}
-    </div>
-    <p className="text-xs text-slate-600">Metrics cover loaded visible order lines and the current search. Open holds count lines with an unresolved failure. First pass = checks passed on the first attempt / applicable checks attempted.</p>
-    {stageMetrics.length>0&&<details className="border border-qa-border bg-white p-3">
-      <summary className="cursor-pointer font-semibold">First pass by checkpoint</summary>
-      <div className="mt-3 space-y-2">{stageMetrics.map(m=><div key={m.stage} className="flex flex-wrap justify-between gap-2 border-b border-qa-border pb-2 text-sm">
-        <span>{stageLabels[m.stage]}</span><strong>{m.passed}/{m.attempted} · {Math.round(m.passed/m.attempted*100)}%</strong>
-      </div>)}</div>
-    </details>}
-    {error&&<p role="alert" className="border border-red-300 bg-red-50 p-3 text-red-800">{error}</p>}
-    {notice&&<p role="status" className="border border-green-300 bg-green-50 p-3 text-green-800">{notice}</p>}
-    <section className="space-y-2 border border-blue-200 bg-blue-50 p-4">
-      <h2 className="font-bold">Start a manufacturing check</h2>
-      <p className="text-sm">Select an order line below, then record the next checkpoint in QC workflow. Hardware lots are entered in Hardware register.</p>
-      {data.permissions.manageRoutes&&<p className="text-sm">Select an existing order marked Needs route to set up its manufacturing checks.</p>}
-      {data.permissions.manage&&<p className="text-sm"><Link className="text-blue-700 underline" href="/orders">Open production orders</Link> to create a new order.</p>}
-      {data.permissions.approve&&<p className="text-sm">Assign an inspector on the order line. QA managers verify assembly and packing.</p>}
-      {data.permissions.claim&&<p className="text-sm">Select an unassigned line and choose Claim this route to start recording.</p>}
-      {!data.permissions.record&&<p className="text-sm">Your role can manage or review orders. A QA inspector or QA manager records inspection results.</p>}
-    </section>
-    <nav className="flex flex-wrap gap-2" aria-label="Manufacturing views">
-      {([["queue","QC workflow"],["hardware","Hardware register"],["history","Product history"],["suppliers","Suppliers"],
-        ...(data.permissions.manageTemplates?[["setup","Check setup"] as const]:[])] as const).map(([key,title])=>
-        <button key={key} className={tab===key?primary:button} onClick={()=>{setTab(key);setLotId("");setError("");setNotice("");}}>{title}</button>)}
-    </nav>
-    {!["setup","suppliers"].includes(tab)&&<><label className={label}>Find order, product, SKU or supplier
-      <input className={field} type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search order number, SKU or product"/>
-    </label>
-    <SearchSelect label="Order line" value={pending?"unrouted:"+pending.id:plan?.id||""} onChange={choose}
-      options={[...filtered.map(p=>({value:p.id,label:p.order_number+" · "+p.sku+" · "+p.product_name})),
-        ...unrouted.map(p=>({value:"unrouted:"+p.id,label:p.order_number+" · "+p.sku+" · "+p.product_name+" · Needs route"}))]}/>
-    {data.hasMoreUnrouted&&<p className="text-sm text-slate-600">More unrouted orders exist. Search by order number or SKU to find them.</p>}
-    {data.hasMore&&<button className={button} disabled={busy} onClick={()=>void more()}>Load more order lines</button>}</>}
-    {pending&&!["setup","suppliers"].includes(tab)&&<section className="space-y-3 border border-qa-border bg-white p-4">
-      <h2 className="text-xl font-bold">{pending.order_number} · {pending.sku}</h2>
-      <p>{pending.product_name}</p>
-      {data.permissions.manageRoutes?<form className="space-y-3" onSubmit={async e=>{
-        e.preventDefault();
-        if(await save({action:"plan",orderItemId:pending.id,routing})) {
-          setRouting(emptyRouting());setSearch("");setPlanId("");setTab("queue");
-        }
-      }}>
-        <p className="text-sm">This order has no manufacturing route yet. Choose its source and starting stage.</p>
-        <RoutingFields value={routing} onChange={setRouting}/>
-        <button className={primary} disabled={busy}>Create route</button>
-      </form>:<p className="text-sm">This order needs a route. Ask a QA manager or order manager to create it.</p>}
-    </section>}
-    {tab==="suppliers"&&<section className="space-y-3 border border-qa-border p-4">
-      <h2 className="text-xl font-bold">Supplier directory</h2>
-      {suppliers.length?suppliers.map(s=><div key={s.id} className="border-b border-qa-border py-2">
-        <strong>{s.name}</strong>{s.contact&&<p className="text-sm">{s.contact}</p>}
-      </div>):<p className="text-sm">No suppliers registered yet.</p>}
-      {data.permissions.manageSuppliers&&<form className="space-y-3" onSubmit={async e=>{
-        e.preventDefault();const form=e.currentTarget,fd=new FormData(form);
-        if(await save({action:"supplier",name:fd.get("name"),contact:fd.get("contact")||undefined}))form.reset();
-      }}>
-        <h3 className="font-semibold">Register supplier</h3>
-        <label className={label}>Supplier or workshop name<input className={field} name="name" required minLength={2} maxLength={180}/></label>
-        <label className={label}>Contact details<input className={field} name="contact" maxLength={250}/></label>
-        <button className={primary} disabled={busy}>Save supplier</button>
-      </form>}
-    </section>}
-    {tab==="setup"&&data.permissions.manageTemplates&&<section className="space-y-3 border border-qa-border p-4">
-      <h2 className="text-xl font-bold">Product checklist setup</h2>
-      <p className="text-sm">Publish a version with the approved drawing or specification reference. Existing records retain their checklist.</p>
-      <SearchSelect label="Product" required value={setupProduct} onChange={setSetupProduct}
-        options={products.map(p=>({value:p.id,label:p.sku+" · "+p.name}))}/>
-      <label className={label}>Checkpoint<select className={field} value={setupStage} onChange={e=>setSetupStage(e.target.value)}>
-        {Object.keys(stageTopics).map(s=><option key={s} value={s}>{stageLabels[s]}</option>)}
-      </select></label>
-      {setupProduct&&<form key={setupProduct+setupStage+revision} className="space-y-3" onSubmit={async e=>{
-        e.preventDefault();const fd=new FormData(e.currentTarget);
-        await save({action:"template",productId:setupProduct,stage:setupStage,reference:fd.get("reference"),
-          topics:String(fd.get("topics")).split("\n").map(s=>s.trim()).filter(Boolean)});
-      }}>
-        <label className={label}>Approved specification reference<input className={field} name="reference" required
-          defaultValue={setupTemplates.find(t=>t.stage===setupStage)?.reference||""}/></label>
-        <label className={label}>Check topics, one per line<textarea className={field} name="topics" required rows={6}
-          defaultValue={(setupTemplates.find(t=>t.stage===setupStage)?.topics||stageTopics[setupStage]||[]).join("\n")}/></label>
-        <button className={primary} disabled={busy}>Publish new version</button>
-      </form>}
-    </section>}
-    {!["setup","suppliers"].includes(tab)&&(plan ? <>
-      <section className="border border-qa-border bg-white p-4">
-        <h2 className="text-xl font-bold">{plan.product_name} · {plan.sku}</h2>
-        <p className="text-sm text-slate-600">{plan.order_number} · {names[plan.sourcing]} · {names[plan.entry_stage]}
-          {plan.supplier_name?" · "+plan.supplier_name:""}</p>
-        <p className="text-sm">Assigned QA: {plan.assigned_name||"Unassigned"} · {next}/{plan.steps.length} checks complete</p>
-        {data.permissions.claim&&!plan.assigned_to&&<button className={primary} disabled={busy}
-          onClick={()=>void save({action:"claim",planId:plan.id})}>Claim this route</button>}
-        {data.permissions.approve&&<label className={label}>Assign inspector
-          <select className={field} value={plan.assigned_to||""} disabled={busy}
-            onChange={e=>{if(e.target.value)void save({action:"assign",planId:plan.id,userId:e.target.value});}}>
-            <option value="">Choose QA member</option>{data.users.map(u=><option key={u.id} value={u.id}>{u.full_name}</option>)}
-          </select>
-        </label>}
-      </section>
-      {tab==="queue"&&<section className="space-y-4">
-        <h2 className="text-xl font-bold">Quality checkpoints</h2>
-        <ol className="divide-y divide-qa-border border border-qa-border">
-          {plan.steps.map((s,i)=><li key={s} className={"flex items-center justify-between gap-3 p-3 "+(i===next?"bg-blue-50":"bg-white")}>
-            <span><b>{i+1}. {stageLabels[s]||s}</b></span>
-            <span className="flex flex-wrap items-center justify-end gap-2">
-              <span className="text-xs font-semibold">{i<next?"Complete":i===next?(failed?"On hold":"Ready"):"Waiting"}</span>
-              {i===next&&canRecord&&!needsManager&&!ownAssembly&&<button type="button" className={button}
-                onClick={()=>{if(step==="hardware")setTab("hardware");else {
-                  const form=document.getElementById("manufacturing-checkpoint-form");
-                  form?.scrollIntoView({behavior:"smooth",block:"start"});form?.focus({preventScroll:true});
-                }}}>{step==="hardware"?"Open register":"Record check"}</button>}
-            </span>
-          </li>)}
-        </ol>
-        {step==="hardware"&&<button className={button} onClick={()=>setTab("hardware")}>Open hardware register</button>}
-        {step&&canRecord&&!needsManager&&!ownAssembly?<form id="manufacturing-checkpoint-form" tabIndex={-1} key={plan.id+next+(template?.id||"")} onSubmit={submitStep} className="space-y-3 border border-qa-border bg-white p-4">
-          <h3 className="text-lg font-bold">Record: {stageLabels[step]}</h3>
-          {step==="final"&&<p className="text-sm">Complete and approve <Link className="text-blue-700 underline" href="/workspace/final_qc">Final QC</Link> first.</p>}
-          <label className={label}>Outcome<select className={field} value={outcome} onChange={e=>setOutcome(e.target.value)}>
-            <option value="pass">Pass</option><option value="fail">Fail / hold</option>
-            {step==="hardware"&&!lots.length&&<option value="na">Not applicable</option>}
-          </select></label>
-          <label className={label}>Approved specification / drawing reference
-            <input className={field} name="reference" required defaultValue={template?.reference||""}/>
-          </label>
-          {topics.length>0&&<fieldset className="space-y-2 border border-qa-border p-3">
-            <legend className="px-1 font-semibold">Inspection checklist</legend>
-            {topics.map((topic,i)=><label className="grid gap-2 border-b border-qa-border pb-2 sm:grid-cols-[1fr_130px] sm:items-center" key={i}>
-              <span className="text-sm">{topic}</span>
-              <select className={field} required name="checkResult" defaultValue="">
-                <option value="">Select result</option><option value="pass">Pass</option>
-                <option value="fail">Fail</option><option value="na">N/A</option>
-              </select>
-            </label>)}
-            <p className="text-xs text-slate-600">Explain any N/A items in the check notes.</p>
-          </fieldset>}
-          {step==="final"&&outcome==="pass"&&<label className={label}>Approved Final QC
-            <select className={field} name="inspectionId" required><option value="">Select inspection</option>
-              {data.finals.filter(f=>f.order_item_id===plan.order_item_id).map(f=><option key={f.id} value={f.id}>{f.inspection_number}</option>)}
-            </select></label>}
-          {step==="final"&&outcome==="pass"&&!data.finals.some(f=>f.order_item_id===plan.order_item_id)&&
-            <p role="status" className="text-sm text-amber-800">No approved Final QC exists for this line yet. Open Final QC, create and approve the inspection, then return here.</p>}
-          <label className={label}>Check notes and evidence reference
-            <textarea name="notes" className={field} required rows={3} placeholder="Record the specification, observations and any hold reason"/>
-          </label>
-          {failed&&outcome==="pass"&&resolutionFields(true)}
-          {outcome==="fail"&&<ContainmentFields/>}
-          <button disabled={busy} className={primary}>Save checkpoint</button>
-        </form>:step&&<p className="text-sm text-slate-600">{ownAssembly
-          ?"A different QA manager must verify this assembly.":needsManager
-          ?"A QA manager must record this verification.":data.permissions.claim&&!plan.assigned_to
-          ?"Claim this route above to record the next check."
-          :"The assigned QA inspector or a QA manager can record the next check."}</p>}
-      </section>}
-      {tab==="hardware"&&<section className="space-y-4">
-        <h2 className="text-xl font-bold">Hardware and consumables</h2>
-        <p className="text-sm text-slate-600">Record purchased hinges, screws, adhesives, sealants and other fittings by supplier and batch.</p>
-        {lots.map(l=>{const last=data.checks.filter(c=>c.hardware_id===l.id).at(-1);return <div key={l.id} className="border border-qa-border p-3">
-          <strong>{l.item_name} · {names[l.kind]}</strong><p className="text-sm">{l.supplier_name} · Batch {l.batch} · Qty {l.quantity}</p>
-          <p className="text-sm">{l.specification}{l.expiry_date?" · Expiry "+l.expiry_date.slice(0,10):""}</p>
-          <p className="text-sm font-semibold">{last?last.outcome.toUpperCase():"Awaiting QC"}</p>
-          {canRecord&&next<=plan.steps.indexOf("hardware")&&<button className={button} onClick={()=>{setLotId(l.id);setLotChecks(hardwareChecks(l.kind).map(()=>false));}}>Record check</button>}
-          {data.checks.filter(c=>c.hardware_id===l.id).map(c=><HistoryEntry key={c.id} title="Hardware check" row={c}/>)}
-        </div>;})}
-        {activeLot&&canRecord&&<form onSubmit={checkLot} className="space-y-3 border border-qa-border p-4">
-          <h3 className="font-bold">Check {activeLot.item_name}</h3>
-          <p className="text-sm">Tick each item that meets the approved specification. Any unchecked item records a failure.</p>
-          {hardwareChecks(activeLot.kind).map((l,i)=><label key={l} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={!!lotChecks[i]} onChange={e=>setLotChecks(a=>a.map((v,j)=>i===j?e.target.checked:v))}/>{l}
-          </label>)}
-          <label className={label}>Observations<textarea className={field} required name="notes"/></label>
-          {!lotChecks.every(Boolean)&&<ContainmentFields/>}
-          {lotFailed&&lotChecks.every(Boolean)&&resolutionFields(true)}
-          <button className={primary} disabled={busy}>Save hardware check</button>
-        </form>}
-        {(canRecord||data.permissions.manage)&&next<=plan.steps.indexOf("hardware")&&<form onSubmit={addLot} className="space-y-3 border border-qa-border p-4">
-          <h3 className="font-bold">Register incoming lot</h3>
-          <label className={label}>Type<select className={field} name="kind">{hardwareKinds.map(k=><option key={k} value={k}>{names[k]}</option>)}</select></label>
-          <SearchSelect label="Supplier" name="supplierId" required value={lotSupplier} onChange={setLotSupplier}
-            options={suppliers.map(s=>({value:s.id,label:s.name}))}/>
-          {!suppliers.length&&<button type="button" className={button} onClick={()=>setTab("suppliers")}>Register a supplier first</button>}
-          {[["itemName","Item / grade"],["batch","Batch or lot reference"],["quantity","Quantity"]].map(([k,l])=>
-            <label className={label} key={k}>{l}<input className={field} name={k} required type={k==="quantity"?"number":"text"} min={k==="quantity"?1:undefined}/></label>)}
-          <label className={label}>Specification or approved reference<textarea className={field} name="specification" required/></label>
-          <label className={label}>Expiry date (if applicable)<input className={field} name="expiryDate" type="date"/></label>
-          <button className={primary} disabled={busy}>Register lot</button>
-        </form>}
-      </section>}
-      {tab==="history"&&<section className="space-y-3">
-        <h2 className="text-xl font-bold">Product quality history</h2>
-        <p className="text-sm text-slate-600">All visible orders for this SKU, including failed checks and verified corrections.</p>
-        {!history&&<p role="status">Loading product history…</p>}
-        {history?.plans.map(p=><div key={p.id} className="space-y-2 border border-qa-border p-3">
-          <h3 className="font-bold">{p.order_number}</h3>
-          {history.events.filter(e=>e.plan_id===p.id).map(e=><HistoryEntry key={e.id} title={stageLabels[p.steps[e.step_index]]||"Check"} row={e}/>)}
-          {history.hardware.filter(h=>h.plan_id===p.id).map(h=><div key={h.id}><p className="text-sm font-semibold">{h.item_name} · {h.batch}</p>
-            {history.checks.filter(c=>c.hardware_id===h.id).map(c=><HistoryEntry key={c.id} title="Hardware check" row={c}/>)}</div>)}
-        </div>)}
-        {history?.hasMore&&<button className={button} disabled={busy} onClick={()=>void more(true)}>Load older history</button>}
-      </section>}
-    </>:pending?null:<p className="border border-qa-border p-4 text-sm">No visible routes. {data.permissions.manageRoutes
-      ?"Add a route above or create a production order.":data.permissions.claim
-      ?"Ask an order manager to create a route, or clear your search to see available routes."
-      :"Clear your search or ask the order manager to create a route."}</p>)}
+  async function showHistory(productId: string) { try { const r = await fetch(`/api/manufacturing?${new URLSearchParams({ productId })}`); const d = await r.json(); if (!r.ok) throw new Error(d.error); setHistory({ productId, data: d }); } catch (e) { setError(message(e)); } }
+
+  const lines = useMemo(() => (data?.plans || []).map((plan) => { const next = data!.next[plan.id], events = data!.events.filter((e) => e.plan_id === plan.id), done = next >= plan.steps.length;
+    const lotsFailed = plan.steps[next] === "hardware" && data!.hardware.some((h) => h.plan_id === plan.id && data!.checks.filter((c) => c.hardware_id === h.id).at(-1)?.outcome === "fail");
+    const held = !done && (events.filter((e) => e.step_index === next).at(-1)?.outcome === "fail" || lotsFailed); return { plan, next, events, held, done }; }), [data]);
+  if (!data) return <main>{error ? <div role="alert" className="alert is-error">{error} <button type="button" className="btn" onClick={() => { setError(""); load().catch((e) => setError(message(e))); }}>Try again</button></div> : <p role="status">Loading manufacturing…</p>}</main>;
+
+  const perms = data.permissions;
+  const pending = data.unrouted.find((u) => u.id === selected) || (!lines.length ? data.unrouted[0] : undefined);
+  const line = pending ? undefined : lines.find((l) => l.plan.id === selected) || lines.find((l) => l.held) || lines.find((l) => !l.done) || lines[0];
+  const first = lines.flatMap((l) => l.plan.steps.map((_, i) => l.events.find((e) => e.step_index === i)?.outcome).filter((o) => o && o !== "na"));
+  const pick = (id: string) => { setSelected(id); setOpened(null); setNotice(""); setError(""); setHistory(null); setRouting(emptyRouting()); };
+  const reason = line && (() => { const { plan, next, events } = line, step = plan.steps[next];
+    if (!perms.record) return "An inspector or QA manager records this step.";
+    if (!perms.recordAll && plan.assigned_to !== perms.userId && !plan.assigned_stages?.includes(step)) return plan.assigned_to ? `This line is assigned to ${plan.assigned_name}.` : "Claim this line to record checks.";
+    if (["assembly_verify", "packing"].includes(step) && !perms.approve) return "A QA manager must record this step.";
+    if (step === "assembly_verify" && events.filter((e) => plan.steps[e.step_index] === "assembly_fit" && e.outcome === "pass").at(-1)?.recorded_by === perms.userId) return "You checked the assembly fit, so another QA manager must verify it.";
+    return ""; })();
+
+  return <main className="space-y-4">
+    <header className="page-head"><div><h1>Manufacturing QC</h1><p>Every order line follows its own route, from materials to packing. A step opens only when the one before it has passed.</p></div>{perms.manage && <Link className="btn" href="/orders"><Plus size={16}/>New order</Link>}</header>
+    <nav className="tabs" aria-label="Manufacturing views">{([["work", "Order lines"], ["suppliers", "Suppliers"], ...(perms.manageTemplates ? [["setup", "Checklists"]] : [])] as [Tab, string][]).map(([id, t]) => <button key={id} type="button" aria-current={tab === id ? "page" : undefined} onClick={() => { setTab(id); setError(""); setNotice(""); }}>{t}</button>)}</nav>
+    <div aria-live="polite">{error && <p role="alert" className="alert is-error">{error}</p>}{notice && <p role="status" className="alert is-ok">{notice}</p>}</div>
+
+    {tab === "work" && <>
+      <dl className="stats"><div><dt>In progress</dt><dd>{lines.filter((l) => !l.done).length}</dd></div><div className={lines.some((l) => l.held) ? "is-late" : undefined}><dt>On hold</dt><dd>{lines.filter((l) => l.held).length}</dd></div>
+        <div><dt>Need a route</dt><dd>{data.unrouted.length}{data.hasMoreUnrouted ? "+" : ""}</dd></div><div><dt>Passed first time</dt><dd>{first.length ? `${Math.round((first.filter((o) => o === "pass").length / first.length) * 100)}%` : "No data"}</dd></div></dl>
+      <div className="split">
+        <aside aria-label="Order lines"><input type="search" className="search" aria-label="Search order lines" placeholder="Search order, product or supplier" value={search} onChange={(e) => setSearch(e.target.value)}/>
+          {!lines.length && !data.unrouted.length && <p className="alert">{query ? "Nothing matches." : "No order lines yet."}</p>}
+          <ul className="line-list">{lines.map(({ plan, next, held, done }) => <li key={plan.id}><button type="button" aria-current={line?.plan.id === plan.id ? "true" : undefined} onClick={() => pick(plan.id)}><ProductPhoto productId={plan.product_id} name="" decorative size="sm"/><strong>{plan.product_name}</strong><small>{plan.order_number} · {plan.sku}</small>
+              <span className="progress" aria-hidden="true"><i style={{ width: `${(next / plan.steps.length) * 100}%` }}/></span><small className={held ? "is-late" : undefined}>{done ? "All steps passed" : `${held ? "On hold at" : "Next:"} ${stageLabels[plan.steps[next]]}`}</small></button></li>)}
+            {data.unrouted.map((u) => <li key={u.id}><button type="button" aria-current={pending?.id === u.id ? "true" : undefined} onClick={() => pick(u.id)}><ProductPhoto productId={u.product_id} name="" decorative size="sm"/><strong>{u.product_name}</strong><small>{u.order_number} · {u.sku}</small><span className="pill is-warn">Needs a route</span></button></li>)}</ul>
+          {data.hasMore && <button type="button" className="btn" disabled={busy} onClick={() => void more()}>Load more</button>}</aside>
+
+        {pending ? <section className="panel space-y-4"><h2 className="panel-title">{pending.product_name}</h2><p>{pending.order_number} · {pending.sku}</p>
+          {perms.manageRoutes ? <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); if (await save({ action: "plan", orderItemId: pending.id, routing }, "Route created.")) { setSelected(""); setRouting(emptyRouting()); } }}><p>Choose how this line is made. That decides which quality steps it follows.</p><RoutingFields value={routing} onChange={setRouting}/><button className="btn is-primary" disabled={busy}>Create route</button></form>
+            : <p className="alert">A QA manager or order manager needs to set the route.</p>}</section>
+        : line ? <section className="space-y-4" aria-label={`Route for ${line.plan.product_name}`}>
+          <div className="panel"><div className="panel-head"><ProductPhoto productId={line.plan.product_id} name={line.plan.product_name} size="md"/><div className="flex-1"><h2 className="panel-title">{line.plan.product_name}</h2><p className="hint">{line.plan.order_number} · {line.plan.sku} · {NAMES[line.plan.sourcing]} {line.plan.supplier_name ? `(${line.plan.supplier_name})` : NAMES[line.plan.entry_stage]}</p>{perms.manageRoutes && line.next === 0 && !line.events.length && !data.hardware.some((h) => h.plan_id === line.plan.id) && <button type="button" className="link" onClick={() => { setRouting(emptyRouting()); setReplanning(true); }}>Change route</button>}</div>
+            {perms.claim && !line.plan.assigned_to ? <button type="button" className="btn is-primary" disabled={busy} onClick={() => void save({ action: "claim", planId: line.plan.id }, "This line is now yours.")}>Claim line</button>
+              : perms.approve ? <label className="field is-inline">Inspector<select value={line.plan.assigned_to || ""} disabled={busy} onChange={(e) => e.target.value && void save({ action: "assign", planId: line.plan.id, userId: e.target.value }, "Inspector assigned.")}><option value="">Unassigned</option>{data.users.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></label>
+              : <p className="hint">Inspector: {line.plan.assigned_name || "unassigned"}</p>}</div></div>
+          <ol className="route">{line.plan.steps.map((step, i) => { const { plan, next, events, held } = line, current = i === next, state = i < next ? "done" : current ? (held ? "held" : "current") : "waiting";
+            const logs = events.filter((e) => e.step_index === i), lots = data.hardware.filter((h) => h.plan_id === plan.id), show = current || opened === i, gate = (step === "inline" || step === "midline") && plan.process ? plan.process[step] : null, canOpen = i < next || logs.length > 0;
+            return <li key={step} className={`route-step is-${state}`} aria-current={current ? "step" : undefined}><span className="route-mark" aria-hidden="true">{state === "done" ? <Check size={15}/> : state === "held" ? <Pause size={14}/> : i + 1}</span>
+              <div className="route-body"><div className="route-head"><h3>{stageLabels[step] || step}</h3><span className="route-state">{state === "done" ? (logs.at(-1)?.outcome === "na" ? "Not needed" : "Passed") : state === "held" ? "On hold" : state === "current" ? "Do this now" : "Waiting"}
+                {canOpen && !current && <button type="button" className="link" aria-expanded={opened === i} onClick={() => setOpened(opened === i ? null : i)}>{opened === i ? "Hide" : "Details"}</button>}</span></div>
+                {show && <div className="route-detail">
+                  {current && reason && !(step === "hardware" && perms.manage) && <p className="alert">{reason}</p>}
+                  {step === "hardware" ? <HardwareStep plan={plan} index={i} open={current} lots={lots} checks={data.checks} suppliers={suppliers} canRecord={!reason} canAdd={perms.manage} failed={logs.at(-1)?.outcome === "fail"} busy={busy} save={save}/>
+                    : current && gate ? <GateStep stage={step as "inline"} plan={plan} gate={gate} index={i} busy={busy || !!reason} save={save}/>
+                    : current && !reason && <StepForm key={plan.id + i + logs.length} plan={plan} step={step} index={i} template={data.templates.find((t) => t.product_id === plan.product_id && t.stage === step)} failed={logs.at(-1)?.outcome === "fail"} finals={data.finals} busy={busy} save={save}/>}
+                  {!!logs.length && <ul className="logs">{logs.map((e) => <Record key={e.id} title={stageLabels[step]} row={e}/>)}</ul>}
+                  {step === "hardware" && lots.map((l) => <ul key={l.id} className="logs">{data.checks.filter((c) => c.hardware_id === l.id).map((c) => <Record key={c.id} title={l.item_name} row={c}/>)}</ul>)}</div>}</div></li>; })}</ol>
+          <details className="panel" onToggle={(e) => { if (e.currentTarget.open && history?.productId !== line.plan.product_id) void showHistory(line.plan.product_id); }}><summary>Earlier orders of this product</summary>
+            {history?.productId !== line.plan.product_id ? <p className="hint mt-3">Loading…</p> : !history.data.plans.some((p) => p.id !== line.plan.id) ? <p className="hint mt-3">This is the first order.</p>
+              : history.data.plans.filter((p) => p.id !== line.plan.id).map((p) => <div key={p.id} className="mt-3"><h3 className="font-semibold">{p.order_number}</h3><ul className="logs">{history.data.events.filter((e) => e.plan_id === p.id).map((e) => <Record key={e.id} title={stageLabels[p.steps[e.step_index]] || "Step"} row={e}/>)}</ul></div>)}</details>
+        </section> : null}
+      </div></>}
+
+    {supplierOpen && <RecordForm title="Edit supplier" onClose={() => setSupplierOpen(null)} fields={[{ name: "name", label: "Name", required: true, minLength: 2, maxLength: 180, value: supplierOpen.name }, { name: "contact", label: "Contact", maxLength: 250, value: supplierOpen.contact }]}
+      save={async (v) => { await sendJson("/api/manufacturing", "POST", { action: "supplier_edit", supplierId: supplierOpen.id, ...v }); await load(); setNotice("Supplier saved."); }}/>}
+    {replanning && line && <Dialog title="Change route" onClose={() => setReplanning(false)}><form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); if (await save({ action: "replan", planId: line.plan.id, routing }, "Route changed.")) setReplanning(false); }}><RoutingFields value={routing} onChange={setRouting}/>{error && <p role="alert" className="alert is-error">{error}</p>}<div className="actions"><button className="btn is-primary" disabled={busy}>Save route</button><button type="button" className="btn" onClick={() => setReplanning(false)}>Cancel</button></div></form></Dialog>}
+    {tab === "suppliers" && <div className="split is-even"><section className="space-y-3">{!suppliers.length ? <p className="alert">No suppliers yet.</p> : <ul className="record-list">{suppliers.map((s) => <li key={s.id} className="record-row"><span><strong>{s.name}</strong>{s.contact && <small>{s.contact}</small>}</span>{perms.manageSuppliers && <button type="button" className="btn" onClick={() => setSupplierOpen(s)}>Edit</button>}</li>)}</ul>}</section>
+      {perms.manageSuppliers && <form className="panel space-y-4" onSubmit={async (e) => { e.preventDefault(); const form = e.currentTarget, fd = new FormData(form); if (await save({ action: "supplier", name: fd.get("name"), contact: text(fd, "contact") }, "Supplier added.")) form.reset(); }}><h2 className="panel-title">Add a supplier</h2>
+        <label className="field">Name<input name="name" required minLength={2} maxLength={180}/></label><label className="field">Contact<input name="contact" maxLength={250}/></label><button className="btn is-primary" disabled={busy}>Add supplier</button></form>}</div>}
+
+    {tab === "setup" && perms.manageTemplates && <section className="panel space-y-4"><h2 className="panel-title">Checklist for one product and step</h2><p className="hint">Saving creates a new version. Checks already recorded keep the version they used.</p>
+      <div className="form-grid"><SearchSelect label="Product" required value={setup.product} onChange={(product) => setSetup({ ...setup, product })} load={findProducts}/>
+        <label className="field">Step<select value={setup.stage} onChange={(e) => setSetup({ ...setup, stage: e.target.value })}>{Object.keys(stageTopics).filter((s) => !["inline", "midline"].includes(s)).map((s) => <option key={s} value={s}>{stageLabels[s]}</option>)}</select></label></div>
+      <p className="hint">Inline and midline use the inspection checklists under <Link href="/qc/checklists">Checklists</Link>.</p>
+      {setup.product && setupTemplates && (() => { const t = setupTemplates.find((x) => x.stage === setup.stage); return <form key={`${setup.product}${setup.stage}${t?.id}`} className="space-y-4" onSubmit={async (e) => { e.preventDefault(); const fd = new FormData(e.currentTarget);
+        if (await save({ action: "template", productId: setup.product, stage: setup.stage, reference: fd.get("reference"), topics: String(fd.get("topics")).split("\n").map((s) => s.trim()).filter(Boolean) }, "New checklist version saved.")) await loadTemplates(); }}>
+        <label className="field">Approved drawing or specification<input name="reference" required defaultValue={t?.reference || ""}/></label><label className="field">Checks, one per line<textarea name="topics" rows={6} required defaultValue={(t?.topics || stageTopics[setup.stage] || []).join("\n")}/></label>
+        <button className="btn is-primary" disabled={busy}>Save as version {(t?.version || 0) + 1}</button></form>; })()}</section>}
   </main>;
 }

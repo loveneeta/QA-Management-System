@@ -23,6 +23,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
+  if (!session.user.isSuperAdmin && !["qc:read_all", "qc:read_assigned", "company:manage_settings"].some((p) => hasPermission(session.user.roleId, p))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
   if (!isRealtimeConfigured()) {
     return NextResponse.json(
       { error: "Neon Realtime secret is not configured" },

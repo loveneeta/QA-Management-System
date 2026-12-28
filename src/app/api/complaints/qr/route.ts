@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/site-url";
 import crypto from 'crypto';
 import QRCode from 'qrcode';
 import { NextRequest, NextResponse } from 'next/server';
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
     if (!exists.rowCount) return NextResponse.json({ error: 'Order/SKU pairing not found.' }, { status: 404 });
     const payload = Buffer.from(JSON.stringify({ t: tenantId, o: order, s: sku, e: Date.now() + 7 * 24 * 60 * 60 * 1000 })).toString('base64url');
     const signature = crypto.createHmac('sha256', secret()).update(payload).digest('base64url');
-    const url = new URL('/complaints', process.env.APP_BASE_URL || req.nextUrl.origin);
+    const url = new URL('/complaints', siteUrl(req));
     url.searchParams.set('ticket', `${payload}.${signature}`);
     const image = await QRCode.toDataURL(url.toString(), { width: 320, margin: 2 });
     return NextResponse.json({ image, url: url.toString(), expiresInDays: 7 }, { headers: { 'Cache-Control': 'private, no-store' } });

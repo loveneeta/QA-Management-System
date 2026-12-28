@@ -9,26 +9,6 @@ type Annotation = { feature: string; characteristic: typeof characteristics[numb
 type Review = { length: number | null; width: number | null; height: number | null; note: string; reviewedAt?: string; annotations?: Annotation[] };
 type Catalog = { length: number | null; width: number | null; height: number | null; tolerance: number | string | null };
 
-function DrawingPlot({ data }: { data: DxfPreview }) {
-  const b = data.bounds;
-  if (!b || !data.shapes.length) return <p>No supported geometry found.</p>;
-  const size = Math.max(b.maxX-b.minX, b.maxY-b.minY, 0.001);
-  const pad = size * 0.05;
-  const arcPoint = (x:number,y:number,r:number,a:number) => [x+r*Math.cos(a*Math.PI/180), y+r*Math.sin(a*Math.PI/180)];
-  return <svg role="img" aria-label="DXF geometry preview" className="w-full h-64 border border-slate-300 bg-white"
-    viewBox={`${b.minX-pad} ${-b.maxY-pad} ${b.maxX-b.minX+2*pad} ${b.maxY-b.minY+2*pad}`}>
-    <g transform="scale(1,-1)" stroke="#235da4" strokeWidth={size/500} fill="none">
-      {data.shapes.map((s,i) => {
-        if(s.kind==="line") return <line key={i} x1={s.x} y1={s.y} x2={s.x2} y2={s.y2}/>;
-        if(Math.abs(s.end-s.start)>=359.999) return <circle key={i} cx={s.x} cy={s.y} r={s.r}/>;
-        const a=arcPoint(s.x,s.y,s.r,s.start), z=arcPoint(s.x,s.y,s.r,s.end);
-        const sweep=((s.end-s.start)%360+360)%360;
-        return <path key={i} d={`M ${a[0]} ${a[1]} A ${s.r} ${s.r} 0 ${sweep>180?1:0} 1 ${z[0]} ${z[1]}`}/>;
-      })}
-    </g>
-  </svg>;
-}
-
 export function DxfReview({ url, catalog, previousReview }: { url: string; catalog: Catalog; previousReview?: unknown }) {
   const [open,setOpen] = useState(false);
   const [data,setData] = useState<DxfPreview|null>(null);
@@ -69,13 +49,12 @@ export function DxfReview({ url, catalog, previousReview }: { url: string; catal
     return Math.abs(actual-expected)<=tol ? "Within catalog tolerance" : "Outside catalog tolerance";
   };
   const previous = previousReview && typeof previousReview === "object" ? previousReview as Partial<Review> : null;
-  return <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
-    <button type="button" onClick={toggle} className="font-semibold text-blue-700">{open?"Close":"Open"} DXF preview & dimension review</button>
+  return <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+    <button type="button" onClick={toggle} className="font-semibold text-blue-700">{open?"Close":"Open"} dimension review</button>
     {open && <>
       {busy && <p>Loading…</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {data && <>
-        <DrawingPlot data={data}/>
         <p>Drawing units: {data.units}</p>
         {data.bounds && <p>Approximate XY bounds: {(data.bounds.maxX-data.bounds.minX).toFixed(2)} × {(data.bounds.maxY-data.bounds.minY).toFixed(2)} {data.units}. These are not product dimensions.</p>}
         {data.bounds && data.mmPerUnit != null && <p className="text-slate-600">

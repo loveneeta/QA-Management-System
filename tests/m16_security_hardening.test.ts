@@ -120,12 +120,16 @@ async function runM16Tests() {
     reporterId = await mkUser("rep", "EMPLOYEE_REPORTER", tenantA);
     const otherMgr = await mkUser("mgrb", "QA_MANAGER", tenantB);
 
+    const catId = (await client.query(
+      `INSERT INTO product_categories (tenant_id, code, name) VALUES ($1, $2, 'Tables') RETURNING id`,
+      [tenantA, `M16-CAT-${runId}`]
+    )).rows[0].id;
     productId = (await client.query(
-      `INSERT INTO products (tenant_id, sku, name, category) VALUES ($1, $2, '=CMD|''/C calc''!A0', 'Tables') RETURNING id`,
-      [tenantA, `M16-SKU-${runId}`]
+      `INSERT INTO products (tenant_id, sku, name, category_id) VALUES ($1, $2, '=CMD|''/C calc''!A0', $3) RETURNING id`,
+      [tenantA, `M16-SKU-${runId}`, catId]
     )).rows[0].id;
     orderId = (await client.query(
-      `INSERT INTO production_orders (tenant_id, order_number, status) VALUES ($1, $2, 'pending_inline_qc') RETURNING id`,
+      `INSERT INTO production_orders (tenant_id, order_number, status, target_dispatch_date) VALUES ($1, $2, 'pending_inline_qc', CURRENT_DATE + 14) RETURNING id`,
       [tenantA, `M16-PO-${runId}`]
     )).rows[0].id;
     itemId = (await client.query(
@@ -136,7 +140,7 @@ async function runM16Tests() {
 
     inspectionId = (await client.query(
       `INSERT INTO qc_inspections (tenant_id, stage, order_id, order_item_id, product_id, inspector_id, inspection_number, status, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity, submitted_at)
-       VALUES ($1, 'inline', $2, $3, $4, $5, $6, 'submitted', 5, 5, 0, 0, NOW()) RETURNING id`,
+       VALUES ($1, 'inline', $2, $3, $4, $5, $6, 'in_progress', 5, 5, 0, 0, NOW()) RETURNING id`,
       [tenantA, orderId, itemId, productId, inspectorId, `M16-INSP-${runId}`]
     )).rows[0].id;
 
@@ -274,16 +278,15 @@ async function runM16Tests() {
     });
     await check("BUG-003: Corrupted stored evidence fails closed (500)", async () => {
       const evRow = (await adminPool.query(`SELECT watermarked_file_path FROM qc_evidence WHERE id = $1`, [evidenceId])).rows[0];
-      const fullPath = path.join(process.cwd(), "storage", `evidence`, tenantA, path.basename(evRow.watermarked_file_path));
-      // Save real bytes, tamper, verify 500, restore
-      const altPath = path.join(process.cwd(), "storage", inspectionId, tenantA, path.basename(evRow.watermarked_file_path));
-      let usedPath = altPath;
+      const nestedPath = path.join(process.cwd(), "storage", "evidence", inspectionId, tenantA, path.basename(evRow.watermarked_file_path));
+      const legacyPath = path.join(process.cwd(), "storage", inspectionId, tenantA, path.basename(evRow.watermarked_file_path));
+      let usedPath = nestedPath;
       let originalBytes: Buffer;
       try {
-        originalBytes = await fs.readFile(altPath);
+        originalBytes = await fs.readFile(nestedPath);
       } catch {
-        usedPath = fullPath;
-        originalBytes = await fs.readFile(fullPath);
+        usedPath = legacyPath;
+        originalBytes = await fs.readFile(legacyPath);
       }
       await fs.writeFile(usedPath, Buffer.from("CORRUPTED_BYTES"));
       try {
@@ -296,23 +299,26 @@ async function runM16Tests() {
       }
     });
 
+    // Transition inspection to submitted before approval/SoD tests
+    await adminPool.query(`UPDATE qc_inspections SET status = 'submitted' WHERE id = $1`, [inspectionId]);
+
     // 3. BUG-006 Inspection approval SoD & concurrency
     await check("BUG-006: Self-approval blocked (403)", async () => {
-      const r = await inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${selfInspectionId}/approve`, "POST", manager1Sess, { decision: "approved" }), {
+      const r = await inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${selfInspectionId}/approve`, "POST", manager1Sess, { decision: "approved", password: "M16SecureTest!2026" }), {
         params: Promise.resolve({ id: selfInspectionId }),
       });
       assert.strictEqual(r.status, 403);
     });
     await check("BUG-006: Concurrent approvals produce exactly one 200 and one 409", async () => {
       const [r1, r2] = await Promise.all([
-        inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", manager1Sess, { decision: "approved" }), { params: Promise.resolve({ id: inspectionId }) }),
-        inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", manager2Sess, { decision: "approved" }), { params: Promise.resolve({ id: inspectionId }) }),
+        inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", manager1Sess, { decision: "approved", password: "M16SecureTest!2026" }), { params: Promise.resolve({ id: inspectionId }) }),
+        inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", manager2Sess, { decision: "approved", password: "M16SecureTest!2026" }), { params: Promise.resolve({ id: inspectionId }) }),
       ]);
       const statuses = [r1.status, r2.status].sort();
       assert.deepStrictEqual(statuses, [200, 409], `Expected [200, 409], got ${JSON.stringify(statuses)}`);
     });
     await check("BUG-006: Duplicate re-approval blocked (409)", async () => {
-      const r = await inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", manager2Sess, { decision: "rejected" }), {
+      const r = await inspectionApprove(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", manager2Sess, { decision: "rejected", notes: "Second decision", password: "M16SecureTest!2026" }), {
         params: Promise.resolve({ id: inspectionId }),
       });
       assert.strictEqual(r.status, 409);
@@ -334,13 +340,13 @@ async function runM16Tests() {
     });
     await check("M16 Amendment: Requester cannot decide own amendment (403 SoD)", async () => {
       const r = await amendmentPost(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/amendments`, "POST", manager1Sess, {
-        action: "decide", amendmentId, decision: "approved", decisionNotes: "Self approve attempt",
+        action: "decide", amendmentId, decision: "approved", decisionNotes: "Self approve attempt", password: "M16SecureTest!2026",
       }), { params: Promise.resolve({ id: inspectionId }) });
       assert.strictEqual(r.status, 403);
     });
     await check("M16 Amendment: Independent manager approves; original stays immutable (200)", async () => {
       const r = await amendmentPost(reqWithCookie(`http://localhost:3000/api/qc/inspections/${inspectionId}/amendments`, "POST", manager2Sess, {
-        action: "decide", amendmentId, decision: "approved", decisionNotes: "Verified by independent QA manager",
+        action: "decide", amendmentId, decision: "approved", decisionNotes: "Verified by independent QA manager", password: "M16SecureTest!2026",
       }), { params: Promise.resolve({ id: inspectionId }) });
       assert.strictEqual(r.status, 200);
       const origRow = (await adminPool.query(`SELECT accepted_quantity, status FROM qc_inspections WHERE id = $1`, [inspectionId])).rows[0];

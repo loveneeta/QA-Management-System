@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { adminPool } from "@/db";
-import { getSession, revokeAllUserSessions, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { getSession, revokeAllUserSessions, sessionDigest, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
 import { verifyPassword } from "@/lib/auth/password";
 import {
@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Revoke other active sessions for this user while preserving the current session
-      await client.query(`DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, [userId, sessionId]);
+      await client.query(`DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, [userId, sessionDigest(sessionId)]);
 
       await client.query("COMMIT;");
 
@@ -263,11 +263,18 @@ export async function POST(req: NextRequest) {
 
   if (!session.user.isSuperAdmin) {
     const memCheck = await adminPool.query(
-      `SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND status = 'active'`,
+      `SELECT role_id FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 AND status = 'active'`,
       [session.user.tenantId, input.targetUserId]
     );
     if ((memCheck.rowCount || 0) === 0) {
       return NextResponse.json({ error: "Target user not found in your company." }, { status: 404 });
+    }
+    const superCheck = await adminPool.query(
+      `SELECT 1 FROM tenant_memberships WHERE user_id = $1 AND role_id = 'PLATFORM_SUPER_ADMIN' AND status = 'active' LIMIT 1`,
+      [input.targetUserId]
+    );
+    if ((superCheck.rowCount || 0) > 0) {
+      return NextResponse.json({ error: "Forbidden: Company admins cannot reset Platform Super Admin MFA." }, { status: 403 });
     }
   }
 

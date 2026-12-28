@@ -4,8 +4,8 @@ import { getSession, SESSION_COOKIE_NAME } from '@/lib/auth/session';
 import { hasPermission } from '@/lib/auth/roles';
 import { withTenantContext } from '@/db';
 import { recordAuditEvent } from '@/lib/audit';
-import { assignedInspectionScope } from '@/lib/auth/inspection-scope';
-import { loadQualityRequirements } from '@/lib/qc/requirements';
+import { assignedInspectionScope, repairOwnerScope } from '@/lib/auth/inspection-scope';
+import { loadQualityRequirements, withDefaultPhotoViews } from '@/lib/qc/requirements';
 
 const stages = z.enum(['inline', 'midline', 'final', 'raw_material', 'component', 'white_goods']);
 const uuid = z.string().uuid();
@@ -68,11 +68,12 @@ export async function GET(req: NextRequest) {
     const { tenantId,userId } = session.user;
     const data = await withTenantContext({ tenantId,userId,isSuperAdmin:session.user.isSuperAdmin }, async client => {
       const found = await client.query(`SELECT qi.product_id,qi.stage,qi.quality_requirements FROM qc_inspections qi
-        WHERE qi.tenant_id=$1 AND qi.id=$2 ${all ? '' : `AND ${assignedInspectionScope(role,3)}`}`,
+        WHERE qi.tenant_id=$1 AND qi.id=$2 ${all ? '' : `AND (${assignedInspectionScope(role,3)} OR ${repairOwnerScope(3)})`}`,
         all ? [tenantId,id.data] : [tenantId,id.data,userId]);
       if (!found.rowCount) return null;
       const inspection = found.rows[0];
-      return inspection.quality_requirements || loadQualityRequirements(client,tenantId,inspection.product_id,inspection.stage);
+      const requirements=inspection.quality_requirements || await loadQualityRequirements(client,tenantId,inspection.product_id,inspection.stage);
+      return {...requirements,photos:withDefaultPhotoViews(requirements.photos||[])};
     });
     if (!data) return NextResponse.json({ error:'Inspection not found.' }, { status:404 });
     return NextResponse.json(data, { headers:{ 'Cache-Control':'private, no-store' } });
@@ -92,6 +93,12 @@ export async function GET(req: NextRequest) {
   });
   if (!data) return NextResponse.json({ error: 'Product not found.' }, { status: 404 });
   return NextResponse.json(data, { headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+class ConfigRuleError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -120,6 +127,10 @@ export async function POST(req: NextRequest) {
       if (!category.rowCount) return null;
       const table = b.type === 'photo' ? 'qc_photo_templates' : 'qc_test_templates';
       const codeColumn = b.type === 'photo' ? 'photo_code' : 'test_code';
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${tenantId}:${b.type}:${b.categoryId}:${b.stage}:${b.code}`]
+      );
       const version = await client.query(`SELECT coalesce(max(version),0)+1 next FROM ${table} WHERE tenant_id=$1 AND category_id=$2 AND stage=$3 AND ${codeColumn}=$4`,
         [tenantId, b.categoryId, b.stage, b.code]);
       let row;
@@ -137,7 +148,7 @@ export async function POST(req: NextRequest) {
         if (b.productId) {
           const product = await client.query('SELECT 1 FROM products WHERE tenant_id=$1 AND id=$2 AND category_id=$3',
             [tenantId,b.productId,b.categoryId]);
-          if (!product.rowCount) throw new Error('Product does not belong to the selected category.');
+          if (!product.rowCount) throw new ConfigRuleError('Product does not belong to the selected category.', 400);
           await client.query('INSERT INTO qc_product_test_configs(tenant_id,product_id,template_id,approved_by) VALUES($1,$2,$3,$4)',
             [tenantId,b.productId,row.id,userId]);
         }
@@ -150,6 +161,9 @@ export async function POST(req: NextRequest) {
       changes:{ type:b.type, version:result.version || null } });
     return NextResponse.json({ config: result }, { status: 201 });
   } catch (error) {
+    if (error instanceof ConfigRuleError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error('QC config failed', error);
     return NextResponse.json({ error: 'Configuration could not be saved.' }, { status: 500 });
   }

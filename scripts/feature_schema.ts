@@ -1,5 +1,7 @@
 /** Additive schema for the configurable QA workflows. No business limits are seeded. */
 export const FEATURE_DDL = `
+ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_kg numeric(10,3) CHECK (weight_kg > 0);
+ALTER TABLE products ALTER COLUMN tolerance_mm DROP DEFAULT;
 ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS defect_code text;
 ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'portal';
 ALTER TABLE quality_cases ADD COLUMN IF NOT EXISTS suspected_root_cause text;

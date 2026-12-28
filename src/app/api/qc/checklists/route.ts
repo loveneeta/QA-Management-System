@@ -15,9 +15,23 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
+  const canRead =
+    session.user.isSuperAdmin ||
+    hasPermission(session.user.roleId, "qc:read_all") ||
+    hasPermission(session.user.roleId, "qc:read_assigned") ||
+    hasPermission(session.user.roleId, "qc:manage_templates") ||
+    hasPermission(session.user.roleId, "reports:read_all") ||
+    hasPermission(session.user.roleId, "reports:view_all");
+  if (!canRead) {
+    return NextResponse.json({ error: "Forbidden: insufficient permissions to view checklists." }, { status: 403 });
+  }
+
   const { searchParams } = new URL(req.url);
   const stage = searchParams.get("stage") || "inline";
   const categoryId = searchParams.get("categoryId");
+  if (categoryId && !z.string().uuid().safeParse(categoryId).success) {
+    return NextResponse.json({ error: "Invalid categoryId parameter." }, { status: 400 });
+  }
 
   const checklists = await withTenantContext(
     {

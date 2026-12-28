@@ -29,6 +29,14 @@ export function generateSessionId(): string {
 }
 
 /**
+ * What the database and the activity log may know about a session. The cookie holds the real token,
+ * so reading the sessions table, a backup or the log is not enough to act as somebody else.
+ */
+export function sessionDigest(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+/**
  * Create a new user session in the database
  */
 export async function createSession(params: {
@@ -45,7 +53,7 @@ export async function createSession(params: {
     `INSERT INTO sessions (id, user_id, tenant_id, role_id, expires_at, user_agent, ip_address)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [
-      sessionId,
+      sessionDigest(sessionId),
       params.userId,
       params.tenantId,
       params.roleId,
@@ -82,7 +90,7 @@ export async function getSession(sessionId: string): Promise<SessionData | null>
      LEFT JOIN tenant_memberships tm ON tm.user_id=s.user_id AND tm.tenant_id=s.tenant_id
      LEFT JOIN companies c ON c.id = s.tenant_id
      WHERE s.id = $1 AND s.expires_at > NOW()`,
-    [sessionId]
+    [sessionDigest(sessionId)]
   );
 
   if (res.rows.length === 0) {
@@ -110,7 +118,7 @@ export async function getSession(sessionId: string): Promise<SessionData | null>
   const roleId = isSuperAdmin ? "PLATFORM_SUPER_ADMIN" : row.membership_role || row.session_role;
 
   return {
-    sessionId: row.session_id,
+    sessionId,
     expiresAt: new Date(row.expires_at),
     user: {
       userId: row.user_id,
@@ -156,7 +164,7 @@ export async function switchSessionTenant(
 
   await adminPool.query(
     `UPDATE sessions SET tenant_id = $1, role_id = $2 WHERE id = $3`,
-    [targetTenantId, newRole, sessionId]
+    [targetTenantId, newRole, sessionDigest(sessionId)]
   );
 
   return await getSession(sessionId);
@@ -167,7 +175,12 @@ export async function switchSessionTenant(
  */
 export async function revokeSession(sessionId: string): Promise<void> {
   if (!sessionId) return;
-  await adminPool.query(`DELETE FROM sessions WHERE id = $1`, [sessionId]);
+  await adminPool.query(`DELETE FROM sessions WHERE id = $1`, [sessionDigest(sessionId)]);
+}
+
+/** Signs the person out everywhere except where they are now. Returns how many places that was. */
+export async function revokeOtherSessions(userId: string, keepToken: string): Promise<number> {
+  return (await adminPool.query(`DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, [userId, sessionDigest(keepToken)])).rowCount || 0;
 }
 
 /**

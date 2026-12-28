@@ -7,3 +7,11 @@ export function tenantAggregate<T>(tenant:string,name:string,load:()=>Promise<T>
  const value=load().catch(error=>{entries.delete(key);throw error;});
  entries.set(key,{expires:now+15000,value});return value;
 }
+export function invalidateTenantAggregate(tenant:string,names?:string[]) {
+ if(!names){
+  const prefix=tenant+':';
+  for(const key of entries.keys()) if(key.startsWith(prefix)) entries.delete(key);
+  return;
+ }
+ for(const name of names) entries.delete(tenant+':'+name);
+}

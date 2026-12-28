@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
+import { finished, quantities, rate, readFilters, reportFilters, REWORK_CLOSED, STAGE_ORDER, type Quantities } from "@/lib/reports/metrics";
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -28,9 +29,10 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const fromDate = searchParams.get("from");
-  const toDate = searchParams.get("to");
-  const stageFilter = searchParams.get("stage");
+  const filters = readFilters(searchParams);
+  if ([filters.from, filters.to].some((d) => d && Number.isNaN(Date.parse(d)))) {
+    return NextResponse.json({ error: "Choose a valid date range." }, { status: 400 });
+  }
 
   try {
     const data = await withTenantContext(
@@ -50,84 +52,46 @@ export async function GET(req: NextRequest) {
              COUNT(CASE WHEN status = 'in_production' THEN 1 END)::int AS in_production,
              COUNT(CASE WHEN status = 'ready_for_dispatch' THEN 1 END)::int AS ready_for_dispatch,
              COUNT(CASE WHEN status = 'partially_dispatched' THEN 1 END)::int AS partially_dispatched,
-             COUNT(CASE WHEN status = 'completed' THEN 1 END)::int AS completed
+             COUNT(CASE WHEN status = 'completed' THEN 1 END)::int AS completed,
+             COUNT(CASE WHEN status = 'on_hold' THEN 1 END)::int AS on_hold,
+             COUNT(CASE WHEN status = 'cancelled' THEN 1 END)::int AS cancelled
            FROM production_orders
            WHERE tenant_id = $1`,
           [tenantId]
         );
         const orderSummary = poRes.rows[0];
 
-        // 2. Inspections & Quantities Aggregation
-        let inspWhere = `WHERE qi.tenant_id = $1`;
+        // Every inspection figure below uses the same filters and the same definitions.
         const inspParams: unknown[] = [tenantId];
+        const where = `WHERE qi.tenant_id = $1${reportFilters("qi", filters, inspParams)}`;
+        const defectJoin = "qc_defects qd JOIN qc_inspections qi ON qi.id = qd.inspection_id AND qi.tenant_id = qd.tenant_id";
 
-        if (fromDate) {
-          inspParams.push(fromDate);
-          inspWhere += ` AND qi.created_at >= $${inspParams.length}::timestamptz`;
-        }
-        if (toDate) {
-          inspParams.push(toDate);
-          inspWhere += ` AND qi.created_at <= $${inspParams.length}::timestamptz`;
-        }
-        if (stageFilter && stageFilter !== "ALL") {
-          inspParams.push(stageFilter);
-          inspWhere += ` AND qi.stage = $${inspParams.length}`;
-        }
+        const totals: Quantities & Record<string, number> = (await client.query(
+          `SELECT ${quantities("qi")},
+             count(*) FILTER (WHERE qi.status = 'approved')::int AS approved_count,
+             count(*) FILTER (WHERE qi.status = 'rejected')::int AS rejected_count,
+             count(*) FILTER (WHERE qi.status = 'rework_required')::int AS rework_required_count,
+             count(*) FILTER (WHERE qi.status IN ('submitted','under_review','completed'))::int AS awaiting_decision_count,
+             count(*) FILTER (WHERE qi.is_reinspection)::int AS reinspection_count
+           FROM qc_inspections qi ${where}`, inspParams)).rows[0];
+        // Unfinished work is reported on its own, so it never lowers a rate.
+        const unfinished = (await client.query(
+          `SELECT count(*)::int AS n FROM qc_inspections qi WHERE qi.tenant_id = $1 AND NOT ${finished("qi")}`, [tenantId])).rows[0].n;
+        const totalDefects = (await client.query(`SELECT count(*)::int AS n FROM ${defectJoin} ${where}`, inspParams)).rows[0].n;
 
-        const totalsRes = await client.query(
-          `SELECT 
-             COUNT(*)::int AS total_inspections,
-             COUNT(CASE WHEN qi.status = 'approved' THEN 1 END)::int AS approved_count,
-             COUNT(CASE WHEN qi.status = 'rejected' THEN 1 END)::int AS rejected_count,
-             COUNT(CASE WHEN qi.status = 'rework_required' THEN 1 END)::int AS rework_required_count,
-             COUNT(CASE WHEN qi.status IN ('in_progress', 'draft') THEN 1 END)::int AS in_progress_count,
-             COUNT(CASE WHEN qi.status = 'completed' THEN 1 END)::int AS completed_count,
-             COALESCE(SUM(qi.inspected_quantity), 0)::int AS total_inspected_qty,
-             COALESCE(SUM(qi.accepted_quantity), 0)::int AS total_accepted_qty,
-             COALESCE(SUM(qi.rework_quantity), 0)::int AS total_rework_qty,
-             COALESCE(SUM(qi.rejected_quantity), 0)::int AS total_rejected_qty,
-             -- First Pass Yield calculation (PRD 14.2): excludes reinspections
-             COALESCE(SUM(CASE WHEN qi.is_reinspection = false THEN qi.inspected_quantity ELSE 0 END), 0)::int AS first_pass_inspected_qty,
-             COALESCE(SUM(CASE WHEN qi.is_reinspection = false THEN qi.accepted_quantity ELSE 0 END), 0)::int AS first_pass_accepted_qty
-           FROM qc_inspections qi
-           ${inspWhere}`,
-          inspParams
-        );
-        const totals = totalsRes.rows[0];
-
-        // First Pass Yield calculation: accepted on first inspection / inspected on first inspection * 100
-        const fpy = totals.first_pass_inspected_qty > 0
-          ? Number(((totals.first_pass_accepted_qty / totals.first_pass_inspected_qty) * 100).toFixed(1))
-          : 0;
-
-        const reworkRate = totals.total_inspected_qty > 0
-          ? Number(((totals.total_rework_qty / totals.total_inspected_qty) * 100).toFixed(1))
-          : 0;
-
-        const rejectionRate = totals.total_inspected_qty > 0
-          ? Number(((totals.total_rejected_qty / totals.total_inspected_qty) * 100).toFixed(1))
-          : 0;
-
-        // 3. Total Defects Count & Defect Rate
-        const defectCountRes = await client.query(
-          `SELECT COUNT(*)::int AS total_defects
-           FROM qc_defects qd
-           JOIN qc_inspections qi ON qi.id = qd.inspection_id AND qi.tenant_id = qd.tenant_id
-           ${inspWhere.replace(/qi\.tenant_id/g, "qd.tenant_id")}`,
-          inspParams
-        );
-        const totalDefects = defectCountRes.rows[0].total_defects || 0;
-        const defectRate = totals.total_inspected_qty > 0
-          ? Number(((totalDefects / totals.total_inspected_qty) * 100).toFixed(1))
-          : 0;
+        // From starting the work to submitting it. Older inspections have no start time, so their creation counts as the start.
+        const inspectionHours = (await client.query(`SELECT avg(extract(epoch FROM qi.submitted_at - coalesce((to_jsonb(qi)->>'started_at')::timestamptz, qi.created_at)))::float/3600 AS h, count(*)::int AS n
+          FROM qc_inspections qi ${where} AND qi.submitted_at IS NOT NULL`, inspParams)).rows[0];
+        const repairHours = (await client.query(`SELECT avg(extract(epoch FROM r.completed_at - r.created_at))::float/3600 AS h, count(*)::int AS n
+          FROM rework_orders r JOIN qc_inspections qi ON qi.id = r.original_inspection_id AND qi.tenant_id = r.tenant_id ${where} AND r.completed_at IS NOT NULL`, inspParams)).rows[0];
 
         // 4. Rework & Rejection Case Tracking
         const rwRes = await client.query(
           `SELECT 
              COUNT(*)::int AS total_rework_orders,
-             COUNT(CASE WHEN rework_status IN ('open', 'assigned', 'in_progress', 'awaiting_reinspection') THEN 1 END)::int AS open_cases,
-             COUNT(CASE WHEN rework_status IN ('open', 'assigned', 'in_progress', 'awaiting_reinspection') AND target_completion_date < NOW() THEN 1 END)::int AS overdue_cases,
-             COUNT(CASE WHEN rework_status = 'completed' THEN 1 END)::int AS completed_cases
+             count(*) FILTER (WHERE rework_status NOT IN ${REWORK_CLOSED})::int AS open_cases,
+             count(*) FILTER (WHERE rework_status NOT IN ${REWORK_CLOSED} AND target_completion_date < now())::int AS overdue_cases,
+             count(*) FILTER (WHERE rework_status IN ${REWORK_CLOSED})::int AS completed_cases
            FROM rework_orders
            WHERE tenant_id = $1`,
           [tenantId]
@@ -153,114 +117,46 @@ export async function GET(req: NextRequest) {
              COALESCE(SUM(dispatched_quantity), 0)::int AS total_dispatched_qty,
              COALESCE(SUM(cleared_quantity - dispatched_quantity), 0)::int AS remaining_dispatch_qty
            FROM qc_dispatch_clearances
-           WHERE tenant_id = $1`,
+           WHERE tenant_id = $1 AND status <> 'revoked'`,
           [tenantId]
         );
         const dispatchSummary = clRes.rows[0];
 
-        // 6. Stage-Wise Breakdown (Inline vs Midline vs Final)
-        const stageRes = await client.query(
-          `SELECT 
-             stage,
-             COUNT(*)::int AS inspections_count,
-             COALESCE(SUM(inspected_quantity), 0)::int AS inspected_qty,
-             COALESCE(SUM(accepted_quantity), 0)::int AS accepted_qty,
-             COALESCE(SUM(rework_quantity), 0)::int AS rework_qty,
-             COALESCE(SUM(rejected_quantity), 0)::int AS rejected_qty,
-             COALESCE(SUM(CASE WHEN is_reinspection = false THEN inspected_quantity ELSE 0 END), 0)::int AS fp_inspected,
-             COALESCE(SUM(CASE WHEN is_reinspection = false THEN accepted_quantity ELSE 0 END), 0)::int AS fp_accepted
-           FROM qc_inspections
-           WHERE tenant_id = $1
-           GROUP BY stage
-           ORDER BY CASE stage 
-             WHEN 'raw_material' THEN 1 
-             WHEN 'component' THEN 2 
-             WHEN 'white_goods' THEN 3 
-             WHEN 'inline' THEN 4 
-             WHEN 'midline' THEN 5 
-             WHEN 'final' THEN 6 
-             ELSE 7 END`,
-          [tenantId]
-        );
-
-        const stageMetrics = stageRes.rows.map((s) => ({
-          stage: s.stage,
-          inspectionsCount: s.inspections_count,
-          inspectedQty: s.inspected_qty,
-          acceptedQty: s.accepted_qty,
-          reworkQty: s.rework_qty,
-          rejectedQty: s.rejected_qty,
-          fpy: s.fp_inspected > 0 ? Number(((s.fp_accepted / s.fp_inspected) * 100).toFixed(1)) : 0,
-          reworkRate: s.inspected_qty > 0 ? Number(((s.rework_qty / s.inspected_qty) * 100).toFixed(1)) : 0,
-          rejectionRate: s.inspected_qty > 0 ? Number(((s.rejected_qty / s.inspected_qty) * 100).toFixed(1)) : 0,
+        const stageRows: (Quantities & { stage: string })[] = (await client.query(
+          `SELECT qi.stage, ${quantities("qi")} FROM qc_inspections qi ${where} GROUP BY qi.stage ORDER BY ${STAGE_ORDER("qi.stage")}`, inspParams)).rows;
+        const stageMetrics = stageRows.map((s) => ({
+          stage: s.stage, inspectionsCount: s.inspections_count, inspectedQty: s.inspected_qty, acceptedQty: s.accepted_qty,
+          reworkQty: s.rework_qty, rejectedQty: s.rejected_qty,
+          fpy: rate(s.first_pass_qty, s.inspected_qty), reworkRate: rate(s.rework_qty, s.inspected_qty), rejectionRate: rate(s.rejected_qty, s.inspected_qty),
         }));
 
-        // 7. Top Defect Categories
-        const defectCatRes = await client.query(
-          `SELECT 
-             qd.defect_category,
-             COUNT(*)::int AS count,
-             COUNT(CASE WHEN qd.severity = 'critical' THEN 1 END)::int AS critical_count,
-             COUNT(CASE WHEN qd.severity = 'major' THEN 1 END)::int AS major_count,
-             COUNT(CASE WHEN qd.severity = 'minor' THEN 1 END)::int AS minor_count,
-             COUNT(CASE WHEN qd.action_recommended = 'rework' THEN 1 END)::int AS rework_count,
-             COUNT(CASE WHEN qd.action_recommended = 'scrap_reject' THEN 1 END)::int AS scrap_count
-           FROM qc_defects qd
-           WHERE qd.tenant_id = $1
-           GROUP BY qd.defect_category
-           ORDER BY count DESC
-           LIMIT 8`,
-          [tenantId]
-        );
+        const topDefectCategories = (await client.query(
+          `SELECT qd.defect_category, count(*)::int AS count,
+             count(*) FILTER (WHERE qd.severity = 'critical')::int AS critical_count,
+             count(*) FILTER (WHERE qd.severity = 'major')::int AS major_count,
+             count(*) FILTER (WHERE qd.severity = 'minor')::int AS minor_count,
+             count(*) FILTER (WHERE qd.action_recommended = 'rework')::int AS rework_count,
+             count(*) FILTER (WHERE qd.action_recommended = 'scrap_reject')::int AS scrap_count
+           FROM ${defectJoin} ${where} GROUP BY qd.defect_category ORDER BY count DESC, qd.defect_category LIMIT 8`, inspParams)).rows;
 
-        // 8. Product-wise Defect Breakdown
-        const prodRes = await client.query(
-          `SELECT 
-             p.id, p.name AS product_name, p.sku, p.finish,
-             COUNT(DISTINCT qi.id)::int AS inspections_count,
-             COALESCE(SUM(qi.inspected_quantity), 0)::int AS total_inspected_qty,
-             COALESCE(SUM(qi.accepted_quantity), 0)::int AS total_accepted_qty,
-             COUNT(qd.id)::int AS defects_count
-           FROM products p
-           JOIN qc_inspections qi ON qi.product_id = p.id AND qi.tenant_id = p.tenant_id
-           LEFT JOIN qc_defects qd ON qd.inspection_id = qi.id AND qd.tenant_id = p.tenant_id
-           WHERE p.tenant_id = $1
-           GROUP BY p.id, p.name, p.sku, p.finish
-           ORDER BY defects_count DESC
-           LIMIT 10`,
-          [tenantId]
-        );
+        // Defects are counted separately: joining them first would repeat an inspection's pieces once per defect.
+        const productPerformance = (await client.query(
+          `WITH checked AS (SELECT qi.product_id, ${quantities("qi")} FROM qc_inspections qi ${where} GROUP BY qi.product_id),
+                found AS (SELECT qi.product_id, count(*)::int AS defects_count FROM ${defectJoin} ${where} GROUP BY qi.product_id)
+           SELECT p.id, p.name AS product_name, p.sku, checked.*, coalesce(found.defects_count, 0) AS defects_count
+           FROM checked JOIN products p ON p.id = checked.product_id AND p.tenant_id = $1 LEFT JOIN found ON found.product_id = p.id
+           ORDER BY defects_count DESC, p.sku LIMIT 10`, inspParams)).rows.map((p) => ({
+          id: p.id, product_name: p.product_name, sku: p.sku, inspections_count: p.inspections_count, total_inspected_qty: p.inspected_qty,
+          total_accepted_qty: p.accepted_qty, defects_count: p.defects_count, fpy: rate(p.first_pass_qty, p.inspected_qty),
+          defectsPer100: rate(p.defects_count, p.inspected_qty) }));
 
-        // 9. Inspector Performance
-        const inspPerfRes = await client.query(
-          `SELECT 
-             u.id, u.full_name, u.email,
-             COUNT(qi.id)::int AS inspections_completed,
-             COALESCE(SUM(qi.inspected_quantity), 0)::int AS total_pieces_inspected,
-             COALESCE(SUM(qi.accepted_quantity), 0)::int AS total_accepted,
-             COALESCE(SUM(qi.rework_quantity), 0)::int AS total_rework,
-             COALESCE(SUM(qi.rejected_quantity), 0)::int AS total_rejected
-           FROM users u
-           JOIN qc_inspections qi ON qi.inspector_id = u.id
-           WHERE qi.tenant_id = $1
-           GROUP BY u.id, u.full_name, u.email
-           ORDER BY inspections_completed DESC`,
-          [tenantId]
-        );
-
-        const inspectorPerformance = inspPerfRes.rows.map((r) => ({
-          id: r.id,
-          fullName: r.full_name,
-          email: r.email,
-          inspectionsCompleted: r.inspections_completed,
-          totalPiecesInspected: r.total_pieces_inspected,
-          passRate: r.total_pieces_inspected > 0
-            ? Number(((r.total_accepted / r.total_pieces_inspected) * 100).toFixed(1))
-            : 0,
-          reworkRate: r.total_pieces_inspected > 0
-            ? Number(((r.total_rework / r.total_pieces_inspected) * 100).toFixed(1))
-            : 0,
-        }));
+        const inspectorPerformance = (await client.query(
+          `SELECT u.id, u.full_name, u.email, coalesce(sum(qi.inspected_quantity),0)::int AS checked, ${quantities("qi")}
+           FROM qc_inspections qi JOIN users u ON u.id = qi.inspector_id ${where}
+           GROUP BY u.id, u.full_name, u.email ORDER BY inspections_count DESC, u.full_name`, inspParams)).rows.map((r) => ({
+          id: r.id, fullName: r.full_name, email: r.email, inspectionsCompleted: r.inspections_count,
+          // Workload includes reinspections; the rates do not.
+          totalPiecesInspected: r.checked, passRate: rate(r.first_pass_qty, r.inspected_qty), reworkRate: rate(r.rework_qty, r.inspected_qty) }));
 
         // 10. Recent Inspections Timeline
         const recentInspRes = await client.query(
@@ -284,32 +180,43 @@ export async function GET(req: NextRequest) {
         return {
           kpis: {
             orders: orderSummary,
-            inspections: totals,
+            inspections: {
+              ...totals,
+              total_inspections: totals.inspections_count,
+              total_inspected_qty: totals.inspected_qty,
+              total_accepted_qty: totals.accepted_qty,
+              total_rework_qty: totals.rework_qty,
+              total_rejected_qty: totals.rejected_qty,
+              first_pass_inspected_qty: totals.inspected_qty,
+              first_pass_accepted_qty: totals.first_pass_qty,
+              in_progress_count: unfinished,
+            },
             rates: {
-              firstPassYield: fpy,
-              reworkRate,
-              rejectionRate,
-              defectRate,
+              firstPassYield: rate(totals.first_pass_qty, totals.inspected_qty),
+              reworkRate: rate(totals.rework_qty, totals.inspected_qty),
+              rejectionRate: rate(totals.rejected_qty, totals.inspected_qty),
+              defectRate: rate(totalDefects, totals.inspected_qty),
               totalDefects,
             },
+            times: { inspectionHours: inspectionHours.n ? inspectionHours.h : null, inspections: inspectionHours.n, repairHours: repairHours.n ? repairHours.h : null, repairs: repairHours.n },
             rework: reworkCases,
             rejections: rejectionSummary,
             dispatch: dispatchSummary,
           },
           stageMetrics,
-          topDefectCategories: defectCatRes.rows,
-          productPerformance: prodRes.rows,
+          topDefectCategories,
+          productPerformance,
           inspectorPerformance,
           recentInspections: recentInspRes.rows,
         };
       }
     );
 
-    return NextResponse.json({ success: true, ...data });
+    return NextResponse.json({ success: true, ...data }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error: any) {
     console.error("GET /api/reports/dashboard error:", error);
     return NextResponse.json(
-      { error: error.message || "Failed to load dashboard metrics" },
+      { error: "The report could not be loaded." },
       { status: 500 }
     );
   }

@@ -61,6 +61,7 @@ npx tsx scripts/db_backup_restore_drill.ts
 ---
 
 ## Production Documentation
+- **[Going online](docs/GO_ONLINE.md): start here**
 - [Production Deployment Guide](docs/PRODUCTION_DEPLOYMENT.md)
 - [Environment Configuration Guide](docs/ENVIRONMENT_CONFIG.md)
 - [Database Backup & Disaster Recovery Guide](docs/DISASTER_RECOVERY.md)

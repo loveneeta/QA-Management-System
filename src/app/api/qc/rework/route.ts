@@ -1,3 +1,4 @@
+import { LIST_LIMIT, newest, readPage } from "@/lib/paging";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
@@ -24,6 +25,14 @@ const createReworkSchema = z.object({
   reworkNotes: z.string().optional(),
 });
 
+const uuidSchema = z.string().uuid();
+
+class ReworkInputError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+  }
+}
+
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
@@ -35,13 +44,36 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
+  const roleId = session.user.roleId;
+  const canReadRework =
+    session.user.isSuperAdmin ||
+    hasPermission(roleId, "rework:manage") ||
+    hasPermission(roleId, "rework:update_assigned") ||
+    hasPermission(roleId, "rework:recommend") ||
+    hasPermission(roleId, "qc:read_all") ||
+    hasPermission(roleId, "qc:read_assigned") ||
+    hasPermission(roleId, "reports:read_all") ||
+    hasPermission(roleId, "reports:view_all");
+  if (!canReadRework) {
+    return NextResponse.json({ error: "Forbidden: insufficient permissions to view rework orders." }, { status: 403 });
+  }
+
+  // Someone who only does repairs sees the repairs given to them, and no others.
+  const ownOnly = !session.user.isSuperAdmin && !["rework:manage", "rework:recommend", "qc:read_all", "qc:read_assigned", "reports:read_all", "reports:view_all"].some((p) => hasPermission(roleId, p));
+
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status");
   const orderId = searchParams.get("orderId");
   const departmentId = searchParams.get("departmentId");
+  if (orderId && !uuidSchema.safeParse(orderId).success) {
+    return NextResponse.json({ error: "Invalid orderId parameter." }, { status: 400 });
+  }
+  if (departmentId && !uuidSchema.safeParse(departmentId).success) {
+    return NextResponse.json({ error: "Invalid departmentId parameter." }, { status: 400 });
+  }
 
   try {
-    const reworkOrders = await withTenantContext(
+    const page = newest(await withTenantContext(
       {
         tenantId: session.user.tenantId,
         userId: session.user.userId,
@@ -59,6 +91,7 @@ export async function GET(req: NextRequest) {
                  po.order_number,
                  p.name AS product_name, p.sku AS product_sku,
                  fd.name AS department_name, fd.code AS department_code,
+                 (SELECT f.name FROM qc_inspections q JOIN factory_floors f ON f.id=q.floor_id AND f.tenant_id=q.tenant_id WHERE q.id=ro.original_inspection_id AND q.tenant_id=ro.tenant_id) AS floor_name,
                  u.full_name AS assigned_to_name,
                  c_user.full_name AS completed_by_name,
                  qi.inspection_number AS original_inspection_number,
@@ -76,6 +109,7 @@ export async function GET(req: NextRequest) {
         `;
         const params: any[] = [session.user.tenantId];
 
+        if (ownOnly) { params.push(session.user.userId); query += ` AND ro.assigned_to_user_id = $${params.length}`; }
         if (status && status !== "all") {
           params.push(status);
           query += ` AND ro.rework_status = $${params.length}`;
@@ -89,17 +123,22 @@ export async function GET(req: NextRequest) {
           query += ` AND ro.department_id = $${params.length}`;
         }
 
-        query += ` ORDER BY ro.created_at DESC`;
+        const { q, like } = readPage(searchParams);
+        if (q) {
+          params.push(like);
+          query += ` AND concat_ws(' ', ro.rework_number, po.order_number, p.sku, p.name, ro.defect_category, u.full_name) ILIKE $${params.length} ESCAPE '\\'`;
+        }
+        query += ` ORDER BY ro.created_at DESC LIMIT ${LIST_LIMIT + 1}`;
 
         const res = await client.query(query, params);
         return res.rows;
       }
-    );
+    ));
 
-    return NextResponse.json({ reworkOrders });
+    return NextResponse.json({ reworkOrders: page.rows, hasMore: page.hasMore });
   } catch (error: any) {
     console.error("GET /api/qc/rework error:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch rework orders" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to fetch rework orders" }, { status: 500 });
   }
 }
 
@@ -134,6 +173,44 @@ export async function POST(req: NextRequest) {
         isSuperAdmin: session.user.isSuperAdmin,
       },
       async (client) => {
+        const inspCheck = await client.query(
+          `SELECT id,inspector_id FROM qc_inspections
+           WHERE id = $1 AND tenant_id = $2 AND order_id = $3 AND order_item_id = $4 AND product_id = $5`,
+          [validated.originalInspectionId, session.user.tenantId, validated.orderId, validated.orderItemId, validated.productId]
+        );
+        if (inspCheck.rowCount === 0) {
+          throw new ReworkInputError("Inspection, order, order item, and product do not match in this company.", 404);
+        }
+        if (!hasPermission(roleId, "rework:manage") && inspCheck.rows[0].inspector_id !== session.user.userId) throw new ReworkInputError("You can ask for a repair only on your own inspections.", 403);
+        if (validated.defectId) {
+          const defCheck = await client.query(
+            `SELECT id FROM qc_defects WHERE id = $1 AND tenant_id = $2 AND inspection_id = $3`,
+            [validated.defectId, session.user.tenantId, validated.originalInspectionId]
+          );
+          if (defCheck.rowCount === 0) {
+            throw new ReworkInputError("Defect does not belong to the specified inspection.", 400);
+          }
+        }
+        if (validated.departmentId) {
+          const deptCheck = await client.query(
+            `SELECT id FROM factory_departments WHERE id = $1 AND tenant_id = $2`,
+            [validated.departmentId, session.user.tenantId]
+          );
+          if (deptCheck.rowCount === 0) {
+            throw new ReworkInputError("Department not found in this company.", 400);
+          }
+        }
+        if (validated.assignedToUserId) {
+          const memCheck = await client.query(
+            `SELECT 1 FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+             WHERE m.tenant_id = $1 AND m.user_id = $2 AND m.status = 'active' AND u.status = 'active'`,
+            [session.user.tenantId, validated.assignedToUserId]
+          );
+          if (memCheck.rowCount === 0) {
+            throw new ReworkInputError("Assigned user is not an active member of this company.", 400);
+          }
+        }
+
         // Generate tenant-scoped sequential rework number (RW-YYYY-XXXX)
         const year = new Date().getFullYear();
         await lockNumberSequence(client, session.user.tenantId!, "rework");
@@ -227,10 +304,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ reworkOrder: result }, { status: 201 });
   } catch (error: any) {
-    console.error("POST /api/qc/rework error:", error);
+    if (error instanceof ReworkInputError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.issues }, { status: 400 });
     }
-    return NextResponse.json({ error: error.message || "Failed to create rework order" }, { status: 500 });
+    console.error("POST /api/qc/rework error:", error);
+    return NextResponse.json({ error: "Failed to create rework order" }, { status: 500 });
   }
 }

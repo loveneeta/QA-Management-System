@@ -8,6 +8,11 @@ async function main() {
 
   const host = process.env.PGHOST || "127.0.0.1";
   const port = parseInt(process.env.PGPORT || process.env.DATABASE_PORT || "5434", 10);
+  // This script gives the database users passwords that are written in the code. It is for a developer's own computer only.
+  if (!["127.0.0.1", "localhost", "::1"].includes(host) || process.env.APP_ENV === "production" || process.env.NODE_ENV === "production") {
+    console.error("Stopped: db:setup is only for a database on your own computer. For an online database use npm run online:setup.");
+    process.exit(1);
+  }
   const superuser = process.env.PG_SUPERUSER || "postgres";
   const superuserPassword = process.env.PG_SUPERUSER_PASSWORD || "";
 

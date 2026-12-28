@@ -1,3 +1,5 @@
+> Written on or before 21 December 2026 and out of date. The current status is in REQUIREMENT_TRACEABILITY_MATRIX.md.
+
 # Consolidated development checkpoint (not production accepted)
 
 M16: camera simulation removed in preceding checkpoint; embedded cloud database credentials removed from runtime configuration, explicit application/admin environment URLs preferred, TLS certificate validation enabled. Rotate the previously exposed credential through the database provider; this archive does not rotate it. Verify build-time configuration and restricted database roles in staging.

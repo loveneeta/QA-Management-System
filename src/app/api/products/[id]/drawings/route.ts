@@ -5,6 +5,13 @@ import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 import { saveTenantFile } from "@/lib/storage";
+import { drawingSpecificationsSchema } from "@/lib/cad/specifications";
+import { checkDrawingFile } from "@/lib/cad/files";
+import { parseDxf } from "@/lib/cad/dxf";
+
+// The file itself is kept beside the metadata; sending it with every list made drawings slow to open.
+const withoutFile = (metadata: Record<string, unknown> | null) => { const { fileBase64: _file, ...rest } = metadata || {}; return rest; };
+class DrawingError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 
 const uploadDrawingSchema = z.object({
   drawingNumber: z.string().min(2).max(100),
@@ -14,6 +21,7 @@ const uploadDrawingSchema = z.object({
   mimeType: z.string().min(1).max(100).default("application/pdf"),
   fileBase64: z.string().min(1),
   metadata: z.record(z.string(), z.unknown()).optional(),
+  specifications: drawingSpecificationsSchema.optional(),
 });
 
 export async function GET(
@@ -30,6 +38,9 @@ export async function GET(
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+  if (!session.user.isSuperAdmin && !hasPermission(session.user.roleId, "cad:read")) {
+    return NextResponse.json({ error: "Your role cannot view drawings." }, { status: 403 });
+  }
 
   const drawings = await withTenantContext(
     {
@@ -41,7 +52,7 @@ export async function GET(
       const res = await client.query(
         `SELECT pd.id, pd.drawing_number, pd.title, pd.version,
                 pd.file_url, pd.file_name, pd.file_size_bytes, pd.mime_type,
-                pd.sha256_checksum, pd.is_current, pd.metadata, pd.created_at
+                pd.sha256_checksum, pd.is_current, pd.metadata - 'fileBase64' AS metadata, pd.created_at
          FROM product_drawings pd
          WHERE pd.tenant_id = $1 AND pd.product_id = $2
          ORDER BY pd.created_at DESC`,
@@ -88,10 +99,29 @@ export async function POST(
     return NextResponse.json({ error: "Validation error", details: parsed.error.format() }, { status: 400 });
   }
 
-  const { drawingNumber, title, version, fileName, mimeType, fileBase64, metadata } = parsed.data;
+  const { drawingNumber, title, version, fileName, fileBase64, metadata, specifications } = parsed.data;
+  const hasSpecifications = Object.values(specifications || {}).some((value) => value !== undefined);
 
   // Convert base64 to buffer
   const buffer = Buffer.from(fileBase64, "base64");
+  let mimeType: string;
+  try {
+    mimeType = checkDrawingFile(fileName, buffer);
+    if (mimeType === "application/dxf" && !parseDxf(buffer.toString("utf8")).shapes.length)
+      throw new Error("No 2D drawing was found in this DXF. Export a 2D view and try again.");
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "This drawing could not be read." }, { status: 400 });
+  }
+
+  // Check before storing, so a refused upload leaves no file behind.
+  const refusal = await withTenantContext({ tenantId: session.user.tenantId, userId: session.user.userId, isSuperAdmin: session.user.isSuperAdmin },
+    async (client) => {
+      if (!(await client.query("SELECT 1 FROM products WHERE id = $1 AND tenant_id = $2", [productId, session.user.tenantId])).rowCount)
+        return new DrawingError("Product not found in this company.", 404);
+      return (await client.query("SELECT 1 FROM product_drawings WHERE tenant_id = $1 AND product_id = $2 AND version = $3", [session.user.tenantId, productId, version])).rowCount
+        ? new DrawingError(`Version ${version} already exists for this product. Use the next version number.`, 409) : null;
+    });
+  if (refusal) return NextResponse.json({ error: refusal.message }, { status: refusal.status });
 
   // Save to private tenant storage
   const fileMeta = await saveTenantFile({
@@ -145,6 +175,7 @@ export async function POST(
           fileMeta.sha256Checksum,
           JSON.stringify({
             ...(metadata || {}),
+            ...(hasSpecifications ? { specifications } : {}),
             fileBase64,
           }),
         ]
@@ -165,9 +196,10 @@ export async function POST(
       drawingNumber: newDrawing.drawing_number,
       version: newDrawing.version,
       sha256Checksum: newDrawing.sha256_checksum,
+      ...(hasSpecifications ? { specifications } : {}),
     },
     ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1",
   });
 
-  return NextResponse.json({ success: true, drawing: newDrawing }, { status: 201 });
+  return NextResponse.json({ success: true, drawing: { ...newDrawing, metadata: withoutFile(newDrawing.metadata) } }, { status: 201 });
 }

@@ -1,3 +1,5 @@
+> Written on or before 21 December 2026 and out of date. The current status is in REQUIREMENT_TRACEABILITY_MATRIX.md.
+
 # Complete Gap Analysis — QA Management System
 
 Last updated: 2026-12-21 (First Execution Checkpoint)

@@ -18,10 +18,10 @@ export function QualityReportJobs(){
   }catch(e){setError(String(e));}finally{setBusy(false);}
  }
  return <section className="space-y-3 border bg-white p-4">
-   <h2 className="font-semibold">Background report exports</h2>
-   <p className="text-sm text-slate-600">Queue a CSV of product quality metrics for the last 90 days.</p>
-   <div className="flex flex-wrap gap-2"><button disabled={busy} onClick={()=>void queue()} className="bg-blue-700 px-3 py-2 text-white">Queue export</button>
-     <button onClick={()=>setRevision(v=>v+1)} className="border px-3 py-2">Refresh status</button></div>
+   <h2 className="font-semibold">Product quality export</h2>
+   <p className="text-sm text-slate-600">A CSV of inspections, defects and complaints for each product over the last 90 days.</p>
+   <div className="flex flex-wrap gap-2"><button disabled={busy} onClick={()=>void queue()} className="bg-blue-700 px-3 py-2 text-white">Create export</button>
+     <button onClick={()=>setRevision(v=>v+1)} className="border px-3 py-2">Refresh</button></div>
    {error&&<p role="alert">{error}</p>}
    {jobs.map(j=><div key={j.id} className="flex flex-wrap justify-between gap-2 border-t pt-2 text-sm">
     <span>{new Date(j.created_at).toLocaleString()} · {j.status}</span>

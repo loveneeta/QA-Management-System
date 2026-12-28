@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
 import { withTenantContext } from "@/db";
@@ -65,7 +66,9 @@ export async function GET(
     normalizedRoot === "evidence" ||
     normalizedRoot === "private" ||
     normalizedRoot === "orig" ||
-    segments.some((s) => s.toLowerCase().includes("evidence") || /^orig_/i.test(s) || /^wm_/i.test(s))
+    normalizedRoot === "complaints" ||
+    normalizedRoot === "capa" ||
+    segments.some((s) => /^(orig|wm|drv|thumb)_/i.test(s))
   ) {
     await recordAuditEvent({
       tenantId: session.user.tenantId,
@@ -135,8 +138,18 @@ export async function GET(
   let buf: Buffer | null = null;
   if (drawing.metadata && typeof drawing.metadata === "object") {
     const meta = drawing.metadata as Record<string, unknown>;
-    if (typeof meta.fileBase64 === "string") {
-      buf = Buffer.from(meta.fileBase64, "base64");
+    if (typeof meta.fileBase64 === "string" && meta.fileBase64.length > 0) {
+      const candidate = Buffer.from(meta.fileBase64, "base64");
+      if (drawing.sha256_checksum) {
+        const actualHash = crypto.createHash("sha256").update(candidate).digest("hex");
+        if (actualHash !== drawing.sha256_checksum) {
+          return NextResponse.json(
+            { error: "Drawing integrity failure: SHA-256 checksum mismatch." },
+            { status: 500 }
+          );
+        }
+      }
+      buf = candidate;
     }
   }
 

@@ -1,4 +1,8 @@
+import { scopeReady } from "@/lib/scope/ready";
 import { loadQualityRequirements } from "@/lib/qc/requirements";
+import { tell } from "@/lib/notify";
+import { packingAhead } from "@/lib/qc/route-progress";
+import { loadLineProcess } from "@/lib/qc/line-process-db";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
@@ -6,6 +10,7 @@ import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { assignedInspectionScope } from "@/lib/auth/inspection-scope";
 import { recordAuditEvent } from "@/lib/audit";
+import { invalidateTenantAggregate } from "@/lib/quality/cache";
 
 const updateInspectionItemSchema = z.object({
   id: z.string().uuid(),
@@ -85,10 +90,12 @@ export async function GET(
                 po.id AS order_id, po.order_number, po.priority AS order_priority,
                 poi.id AS order_item_id, poi.batch_number, poi.ordered_quantity,
                 p.id AS product_id, p.name AS product_name, p.sku, p.material, p.finish,
-                p.length_mm, p.width_mm, p.height_mm, p.tolerance_mm,
+                p.length_mm, p.width_mm, p.height_mm, p.tolerance_mm, to_jsonb(p)->>'construction_specs' AS construction_specs, to_jsonb(po)->>'sales_order_number' AS sales_order_number,
                 pd.id AS drawing_id, pd.drawing_number, pd.title AS drawing_title,
                 pd.version AS drawing_version, pd.file_url AS drawing_url,
                 pd.sha256_checksum AS drawing_checksum,
+                pd.file_name AS drawing_file_name, pd.mime_type AS drawing_mime_type, pd.is_current AS drawing_is_current,
+                qi.is_reinspection, qi.rework_order_id, qi.production_progress_pct,
                 u.id AS inspector_id, u.full_name AS inspector_name, u.email AS inspector_email,
                 approver.id AS approved_by_id, approver.full_name AS approved_by_name,
                 ff.name AS floor_name, ff.code AS floor_code
@@ -128,8 +135,12 @@ export async function GET(
         [session.user.tenantId, inspectionId]
       );
 
+      const process = ["inline", "midline", "final"].includes(header.stage)
+        ? await loadLineProcess(client, session.user.tenantId!, header.order_item_id) : null;
       return {
         ...header,
+        packing_ahead: header.stage === "final" && await packingAhead(client, session.user.tenantId!, header.order_item_id),
+        process,
         items: itemsRes.rows,
         defects: defectsRes.rows,
       };
@@ -137,7 +148,7 @@ export async function GET(
   );
 
   if (!inspection) {
-    return NextResponse.json({ error: "Inspection not found or access denied." }, { status: 404 });
+    return NextResponse.json({ error: "This inspection was not found, or it belongs to someone else." }, { status: 404 });
   }
 
   return NextResponse.json({ success: true, inspection });
@@ -198,7 +209,7 @@ export async function PATCH(
       },
       async (client) => {
         const inspCheck = await client.query(
-          `SELECT id, status, inspector_id, product_id, stage, quality_requirements, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity
+          `SELECT id, inspection_number, status, inspector_id, product_id, stage, quality_requirements, inspected_quantity, accepted_quantity, rework_quantity, rejected_quantity
            FROM qc_inspections
            WHERE id = $1 AND tenant_id = $2
            FOR UPDATE`,
@@ -215,7 +226,7 @@ export async function PATCH(
         }
 
         // Block modification of submitted, under_review, approved, rework_required, or rejected inspections
-        if (["submitted", "under_review", "approved", "rework_required", "rejected"].includes(current.status)) {
+        if (["submitted", "under_review", "approved", "rework_required", "rejected", "cancelled"].includes(current.status)) {
           throw new Error(
             "IMMUTABLE:Submitted or decided inspection records cannot be modified directly. Submit an amendment request."
           );
@@ -224,8 +235,10 @@ export async function PATCH(
         if (items && items.length > 0) {
           if (new Set(items.map(i=>i.id)).size!==items.length) throw new Error("INVALID:Duplicate checklist item.");
           const updated=await client.query(`UPDATE qc_inspection_items q SET
-            result=CASE WHEN q.item_type='measurement' AND x.measured IS NOT NULL AND q.tolerance_mm IS NOT NULL
-              AND q.nominal_value IS NOT NULL AND abs(x.measured-q.nominal_value)>q.tolerance_mm THEN 'fail' ELSE x.result END,
+            result=CASE WHEN q.item_type='measurement' AND (CASE WHEN x.has_measured THEN x.measured ELSE q.measured_value END) IS NOT NULL
+              AND q.tolerance_mm IS NOT NULL AND q.nominal_value IS NOT NULL
+              AND abs((CASE WHEN x.has_measured THEN x.measured ELSE q.measured_value END)-q.nominal_value)>q.tolerance_mm
+              THEN 'fail' ELSE x.result END,
             measured_value=CASE WHEN x.has_measured THEN x.measured ELSE q.measured_value END, remarks=coalesce(x.remarks,q.remarks),
             verified_at=CASE WHEN x.reviewed THEN now()
               WHEN q.result IS DISTINCT FROM x.result OR (x.has_measured AND q.measured_value IS DISTINCT FROM x.measured)
@@ -374,6 +387,11 @@ export async function PATCH(
           ]
         );
 
+        // The clock starts when the work does, not when it was assigned.
+        if (["draft", "assigned"].includes(current.status) && await scopeReady(client))
+          await client.query("UPDATE qc_inspections SET started_at=coalesce(started_at,now()) WHERE tenant_id=$1 AND id=$2", [session.user.tenantId, inspectionId]);
+        if (submit) await tell(client, session.user.tenantId!, session.user.userId, { roles: ["QA_MANAGER"] },
+          `${current.inspection_number} is ready for your decision${finalRework + finalRejected ? `: ${finalRework} to repair, ${finalRejected} scrap` : ""}.`, { type: "inspection", id: inspectionId }, "submitted");
         return updateRes.rows[0];
       }
     );
@@ -388,6 +406,7 @@ export async function PATCH(
   }
 
   if (submit) {
+    invalidateTenantAggregate(session.user.tenantId, ["trends", "analytics", "productRates"]);
     await recordAuditEvent({
       tenantId: session.user.tenantId,
       userId: session.user.userId,

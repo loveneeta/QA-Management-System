@@ -6,6 +6,8 @@ import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 import { lockNumberSequence } from "@/lib/db/number-sequence";
 
+class ReinspectError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+
 const reinspectSchema = z.object({
   notes: z.string().optional(),
 });
@@ -57,7 +59,7 @@ export async function POST(
         );
 
         if (roRes.rows.length === 0) {
-          throw new Error("Rework order not found");
+          throw new ReinspectError("Rework order not found.", 404);
         }
 
         const ro = roRes.rows[0];
@@ -65,8 +67,8 @@ export async function POST(
           "SELECT status FROM qc_inspections WHERE tenant_id=$1 AND id=$2",[session.user.tenantId,ro.reinspection_id]
         ) : null;
         if (!["completed","awaiting_reinspection"].includes(ro.rework_status) ||
-            ro.reinspection_id && !["rework_required","rejected"].includes(prior?.rows[0]?.status)) {
-          throw new Error("Complete rework and ensure no reinspection already exists.");
+            ro.reinspection_id && !["rework_required","rejected","cancelled"].includes(prior?.rows[0]?.status)) {
+          throw new ReinspectError("Finish the repair first, and check that a reinspection is not already open.", 409);
         }
 
         // 2. Generate new linked reinspection number
@@ -179,7 +181,8 @@ export async function POST(
 
     return NextResponse.json(result, { status: 201 });
   } catch (error: any) {
+    if (error instanceof ReinspectError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error("POST /api/qc/rework/[id]/reinspect error:", error);
-    return NextResponse.json({ error: error.message || "Failed to initiate reinspection" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to initiate reinspection" }, { status: 500 });
   }
 }

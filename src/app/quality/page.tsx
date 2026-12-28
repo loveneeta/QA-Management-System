@@ -9,6 +9,8 @@ import { QualityReportJobs } from "@/components/QualityReportJobs";
 import { WorkspacePerformance } from "@/components/WorkspacePerformance";
 import { OrderProductPicker, type OrderProduct } from "@/components/OrderProductPicker";
 import { SearchSelect } from "@/components/SearchSelect";
+import { useOpenNew } from "@/lib/use-open-new";
+import { CapaActionBoard } from "@/components/CapaActionBoard";
 import { QualityOperationsMap } from "@/components/QualityOperationsMap";
 
 type Row = Record<string, string | number | null>;
@@ -17,6 +19,7 @@ type Data = {
   threshold?: number; recurring?: Row[]; analytics?: Row[]; complaintSummary?: Row[];
   owners?: Row[]; departments?: Row[]; actions?: Row[]; events?: Row[];
   taxonomy?: { code: string; label: string; category: string; active: boolean }[];
+  role?: string;
   overdue?: Row[]; trends?: Row[]; complaintTrends?: Row[]; postClosure?: Row[];
   evidence?: Row[]; productRates?: Row[]; defectGroups?: Row[];
 };
@@ -165,91 +168,6 @@ function RelatedComplaint({ value, onChange }: { value: string; onChange: (id: s
   </div>;
 }
 
-function ManageCase({ row, data, busy, save, cancel }: {
-  row: Row; data: Data; busy: boolean;
-  save: (e: FormEvent<HTMLFormElement>, action: string) => Promise<boolean>; cancel: () => void;
-}) {
-  const [owner,setOwner]=useState("");
-  const [department,setDepartment]=useState("");
-  const transitions:Record<string,string[]>={open:["assigned"],assigned:["resolved"],resolved:["closed","assigned"],closed:["open"]};
-  return <form id="manage-case" className="space-y-4 rounded-xl border bg-white p-4 sm:p-6" onSubmit={e=>void save(e,"update")}>
-    <h3 className="text-lg font-semibold">Manage {String(row.title)}</h3>
-    <label className="text-sm font-medium">Next status<select name="status" className={field} required>
-      {transitions[String(row.status)]?.map(s=><option key={s} value={s}>{title(s)}</option>)}</select></label>
-    <SearchSelect label="Owner" name="ownerId" value={owner} onChange={setOwner}
-      options={(data.owners||[]).map(o=>({value:String(o.id),label:String(o.full_name)}))}/>
-    <SearchSelect label="Department" name="departmentId" value={department} onChange={setDepartment}
-      options={(data.departments||[]).map(o=>({value:String(o.id),label:String(o.name)}))}/>
-    <label className="text-sm font-medium">Due date<input className={field} type="date" name="dueDate"/></label>
-    {[["suspectedRootCause","Suspected root cause"],["confirmedRootCause","Confirmed root cause"],["correctiveAction","Corrective action"],["preventiveAction","Preventive action"],["effectiveness","Effectiveness verification"]].map(([name,label])=>
-      <label key={name} className="text-sm font-medium">{label}<textarea className={field} name={name} maxLength={5000}/></label>)}
-    <input type="hidden" name="id" value={String(row.id)}/>
-    <div className="flex flex-wrap gap-2"><button disabled={busy} className={primary}>Save transition</button>
-      <button type="button" className={secondary} onClick={cancel}>Cancel</button></div>
-  </form>;
-}
-
-function CaseEvidence({ id, evidence, editable, onSaved }: {
-  id:string; evidence:Row[]; editable:boolean; onSaved:()=>void;
-}) {
-  const [category,setCategory]=useState("before");
-  const [file,setFile]=useState<File|null>(null);
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState("");
-  async function upload(e:FormEvent<HTMLFormElement>) {
-    e.preventDefault(); if(!file) return;
-    const form=e.currentTarget;
-    setError(""); setBusy(true);
-    try {
-      if(file.size>3*1024*1024) throw new Error("Photo must be 3 MB or smaller.");
-      const photo=await new Promise<string>((resolve,reject)=>{
-        const reader=new FileReader(); reader.onload=()=>resolve(String(reader.result)); reader.onerror=reject; reader.readAsDataURL(file);
-      });
-      const r=await fetch(`/api/quality/cases/${id}/evidence`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({category,photo})});
-      const j=await r.json(); if(!r.ok) throw new Error(j.error||"Upload failed.");
-      form.reset(); setFile(null); onSaved();
-    } catch(e) { setError(String(e)); } finally { setBusy(false); }
-  }
-  return <details className="border p-3"><summary className="cursor-pointer font-semibold">Before / after evidence</summary>
-    <div className="mt-3 flex flex-wrap gap-3">{evidence.map(ev=><a key={String(ev.id)}
-      href={`/api/complaints/evidence/${ev.id}/view`} target="_blank" rel="noreferrer" className="border p-2 text-sm text-blue-700">
-      View {ev.category} photo</a>)}</div>
-    {editable&&<form onSubmit={upload} className="mt-3 space-y-2">
-      <select className={field} value={category} onChange={e=>setCategory(e.target.value)}>
-        <option value="before">Before correction</option><option value="after">After correction</option></select>
-      <input type="file" accept="image/jpeg,image/png,image/webp" required onChange={e=>setFile(e.target.files?.[0]||null)}/>
-      <button disabled={busy} className={secondary}>{busy?"Uploading…":"Upload photo"}</button>
-      {error&&<p role="alert" className="text-red-700">{error}</p>}
-    </form>}
-  </details>;
-}
-
-function OwnerPicker({ owners }: { owners: Row[] }) {
-  const [owner,setOwner]=useState("");
-  return <SearchSelect label="Action owner" name="ownerId" required value={owner} onChange={setOwner}
-    options={owners.map(o=>({value:String(o.id),label:String(o.full_name)}))}/>;
-}
-
-function CaseLifecycle({ status }: { status: string }) {
-  const stages = [
-    { id:"open", label:"Open" },
-    { id:"assigned", label:"Assigned" },
-    { id:"resolved", label:"Resolved" },
-    { id:"closed", label:"Closed" },
-  ];
-  const active = Math.max(0, stages.findIndex(stage=>stage.id===status));
-  return <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label={`CAPA lifecycle: ${title(status)}`}>
-    {stages.map((stage,index)=>{
-      const current=stage.id===status;
-      const done=index<active;
-      return <li key={stage.id} aria-current={current?"step":undefined} className={`border-l-4 px-3 py-2 ${current?"border-blue-800 bg-blue-50":done?"border-emerald-600 bg-emerald-50":"border-slate-200 bg-slate-50"}`}>
-        <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">Step {index+1}</span>
-        <span className={`mt-0.5 block text-sm font-semibold ${current?"text-blue-900":done?"text-emerald-900":"text-slate-600"}`}>{stage.label}</span>
-      </li>;
-    })}
-  </ol>;
-}
-
 export default function Quality() {
   const [tab,setTab]=useState<"capa"|"reports"|"types"|"patterns"|"integrations">("reports");
   useEffect(()=>{
@@ -258,16 +176,19 @@ export default function Quality() {
       if(window.location.hash==="#capa")setTab("capa");
     };
     openSection();
-    window.addEventListener("hashchange",openSection);
-    return ()=>window.removeEventListener("hashchange",openSection);
+    // The map with these links sits below the sections, so bring the chosen one into view.
+    const followLink=()=>{openSection();document.getElementById("quality-sections")?.scrollIntoView({behavior:"smooth",block:"start"});};
+    window.addEventListener("hashchange",followLink);
+    return ()=>window.removeEventListener("hashchange",followLink);
   },[]);
   const [page,setPage]=useState(1),[search,setSearch]=useState(""),[revision,setRevision]=useState(0);
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState("");
   useEffect(()=>{const search=new URLSearchParams(window.location.search).get("search");
-    if(search)setSearch(search);
+    if(search){setSearch(search);setTab("capa");setView("list");}
   },[]);
-  const [busy,setBusy]=useState(false),[selected,setSelected]=useState<Row|null>(null);
+  const [busy,setBusy]=useState(false),[view,setView]=useState<"board"|"list">("board");
   const [defect,setDefect]=useState(""),[createOpen,setCreateOpen]=useState(false);
+  useOpenNew("new_capa",()=>{setTab("capa");setCreateOpen(true);});
   const [product,setProduct]=useState<OrderProduct|null>(null),[parent,setParent]=useState("");
   useEffect(()=>{
     const controller=new AbortController();
@@ -281,7 +202,6 @@ export default function Quality() {
     },200);
     return()=>{clearTimeout(timer);controller.abort();};
   },[page,search,revision]);
-  useEffect(()=>{if(selected)document.getElementById("manage-case")?.scrollIntoView({behavior:"smooth",block:"start"});},[selected]);
   async function save(e:FormEvent<HTMLFormElement>,action:string) {
     e.preventDefault();if(busy)return false;
     const form=e.currentTarget;setBusy(true);setError("");setNotice("");
@@ -294,7 +214,7 @@ export default function Quality() {
     } catch(e){setError(String(e));return false;}finally{setBusy(false);}
   }
   async function create(e:FormEvent<HTMLFormElement>){
-    if(await save(e,"create")){setCreateOpen(false);setProduct(null);setParent("");setDefect("");}
+    if(await save(e,"create")){setCreateOpen(false);setView("list");setProduct(null);setParent("");setDefect("");}
   }
   async function scanAlerts() {
     setBusy(true); setError(""); setNotice("");
@@ -304,7 +224,7 @@ export default function Quality() {
       setNotice(`Alert scan complete: ${j.overdue} overdue and ${j.recurrence} recurrence notifications created.`);
     } catch(e) { setError(String(e)); } finally { setBusy(false); }
   }
-  function createFromDefect(id:string){setDefect(id);setTab("capa");setCreateOpen(true);setSelected(null);
+  function createFromDefect(id:string){setDefect(id);setTab("capa");setCreateOpen(true);
     requestAnimationFrame(()=>document.getElementById("create-capa")?.scrollIntoView({behavior:"smooth",block:"start"}));}
   return <main className="space-y-5">
     <header className="quality-page-header">
@@ -312,9 +232,8 @@ export default function Quality() {
         <p>Track corrective actions, review trends and manage defect types.</p></div>
       <Link href="/complaints" className={secondary}>Open complaints</Link>
     </header>
-    <QualityOperationsMap />
-    <nav className="quality-tabs" aria-label="Quality sections">
-      {([["capa","CAPA tickets"],["reports","Analytics"],["types","Defect types"],["patterns","Pattern review"],["integrations","Integrations"]] as const)
+    <nav id="quality-sections" className="quality-tabs scroll-mt-20" aria-label="Quality sections">
+      {([["capa","CAPA"],["reports","Analytics"],["types","Defect types"],["patterns","Pattern review"],["integrations","Integrations"]] as const)
         .filter(([id])=>id==="capa"||(["patterns","integrations"].includes(id)?!!data?.manager:!!data?.recurring))
         .map(([id,label])=><button key={id} type="button" aria-current={tab===id?"page":undefined}
           className={tab===id?"selected":""} onClick={()=>{setTab(id);setNotice("");}}>{label}</button>)}
@@ -327,8 +246,8 @@ export default function Quality() {
     {data?.manager&&tab==="integrations"&&<><WhatsAppSettings/><WorkspacePerformance/></>}
     {data&&tab==="capa"&&<>
       <section className="space-y-4 rounded-xl border bg-white p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">CAPA tickets</h2>
-          <p className="text-sm text-slate-600">Corrective and preventive actions.</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Corrective and preventive actions</h2>
+          <p className="text-sm text-slate-600">Open a CAPA to see its stage, evidence and history.</p></div>
           {data.manager&&<button className={primary} onClick={()=>setCreateOpen(!createOpen)}>{createOpen?"Close form":"New CAPA"}</button>}</div>
         {createOpen&&data.manager&&<form id="create-capa" className="space-y-3 rounded-xl bg-indigo-50/50 p-4" onSubmit={e=>void create(e)}>
           <h3 className="font-semibold">Create CAPA</h3>
@@ -339,54 +258,23 @@ export default function Quality() {
           {defect&&<p className="text-sm">Linked recurring defect: {defect}</p>}
           <button disabled={busy} className={primary}>Create CAPA</button>
         </form>}
-        <label className="text-sm font-medium">Search tickets<input type="search" className={field} value={search}
-          onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder="Title or ticket ID"/></label>
-      </section>
-      {selected&&data.manager&&<ManageCase key={String(selected.id)} row={selected} data={data} busy={busy}
-        cancel={()=>setSelected(null)} save={async(e,a)=>{const ok=await save(e,a);if(ok)setSelected(null);return ok;}}/>}
-      {data.cases.map(r=><article key={String(r.id)} className="space-y-3 border border-slate-200 bg-white p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-[11px] font-bold uppercase tracking-wide text-blue-800">Quality case</p><h3 className="mt-1 text-lg font-semibold text-slate-900">{r.title}</h3></div>
-          <span className="border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-900">{title(String(r.status))}</span></div>
-        <CaseLifecycle status={String(r.status)}/>
-        <p className="text-sm">{r.description}</p>
-        <div className="grid gap-2 border-y border-slate-100 py-2 text-xs text-slate-600 sm:grid-cols-3">
-          <p><strong className="text-slate-800">Product</strong><br/>{r.sku||"Not linked"}</p>
-          <p><strong className="text-slate-800">Production order</strong><br/>{r.order_number||"Not linked"}</p>
-          <p><strong className="text-slate-800">Due date</strong><br/>{r.due_date||"Not set"}</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="min-w-0 flex-1 text-sm font-medium">Search<input type="search" className={field} value={search}
+            onChange={e=>{setSearch(e.target.value);setPage(1);}} placeholder={view==="board"?"Action, CAPA title or owner":"CAPA title or ID"}/></label>
+          <div className="view-switch" role="group" aria-label="Show CAPA as">
+            <button type="button" aria-pressed={view==="board"} onClick={()=>setView("board")}>Action board</button>
+            <button type="button" aria-pressed={view==="list"} onClick={()=>setView("list")}>All CAPAs</button></div>
         </div>
-        {r.corrective_action&&<p className="text-sm"><strong>Resolution:</strong> {r.corrective_action}</p>}
-        {r.suspected_root_cause&&<p className="text-sm"><strong>Suspected cause:</strong> {r.suspected_root_cause}</p>}
-        {r.confirmed_root_cause&&<p className="text-sm"><strong>Confirmed cause:</strong> {r.confirmed_root_cause}</p>}
-        <CaseEvidence id={String(r.id)} evidence={(data.evidence||[]).filter(ev=>ev.case_id===r.id)}
-          editable={["open","assigned"].includes(String(r.status)) && (data.manager || r.owner_id===data.userId ||
-            !!data.actions?.some(a=>a.case_id===r.id && a.owner_id===data.userId))}
-          onSaved={()=>setRevision(v=>v+1)}/>
-        {data.manager&&<button className={secondary} onClick={()=>setSelected(r)}>Manage ticket</button>}
-        <details><summary className="cursor-pointer font-semibold">Action items</summary>
-          <div className="mt-3 space-y-2">{data.actions?.filter(a=>a.case_id===r.id).map(a=><div key={String(a.id)} className="rounded-lg border p-3">
-            <p className="text-sm">{a.description} · {a.completed_at?"Completed":"Pending"} · Due {a.due_date}</p>
-            {a.completion_note&&<p className="text-sm">{a.completion_note}</p>}
-            {!a.completed_at&&(data.manager||a.owner_id===data.userId)&&["open","assigned"].includes(String(r.status))&&
-              <form className="mt-2 space-y-2" onSubmit={e=>void save(e,"completeAction")}>
-                <input type="hidden" name="id" value={String(a.id)}/><input className={field} name="note" required minLength={3} placeholder="Completion note"/>
-                <button disabled={busy} className={secondary}>Complete action</button>
-              </form>}
-          </div>)}
-          {data.manager&&["open","assigned"].includes(String(r.status))&&<form key={revision} className="space-y-2 rounded-lg border p-3" onSubmit={e=>void save(e,"addAction")}>
-            <input type="hidden" name="id" value={String(r.id)}/>
-            <label className="text-sm">New action<input className={field} name="description" required minLength={3}/></label>
-            <OwnerPicker owners={data.owners||[]}/>
-            <label className="text-sm">Due date<input className={field} type="date" name="dueDate" required/></label>
-            <button disabled={busy} className={secondary}>Add action</button>
-          </form>}</div>
-        </details>
-        {data.manager&&<details><summary className="cursor-pointer font-semibold">Audit history</summary>
-          <div className="mt-2 space-y-2">{data.events?.filter(a=>a.case_id===r.id).map((a,i)=><p key={i} className="text-sm">{a.created_at} · {a.action} · {a.actor_id}</p>)}</div>
-        </details>}
-      </article>)}
-      {!data.cases.length&&<p className="rounded-xl border bg-white p-4">No CAPA tickets found.</p>}
-      <div className="flex items-center gap-3"><button className={secondary} disabled={page===1} onClick={()=>setPage(v=>v-1)}>Previous</button>
-        Page {page}<button className={secondary} disabled={!data.hasMore} onClick={()=>setPage(v=>v+1)}>Next</button></div>
+      </section>
+      {view==="board"&&<CapaActionBoard search={search} onChanged={()=>setRevision(v=>v+1)}/>}
+      {view==="list"&&<>
+        {!data.cases.length&&<p className="task-empty">No CAPA records found.</p>}
+        {!!data.cases.length&&<ul className="record-list">{data.cases.map(r=><li key={String(r.id)}><Link href={`/quality/${r.id}`}>
+          <span><strong>{r.title}</strong><small>{[r.order_number,r.sku,r.due_date&&`Due ${r.due_date}`].filter(Boolean).join(" · ")||"No order or product linked"}</small></span>
+          <span className="case-pill">{title(String(r.status))}</span></Link></li>)}</ul>}
+        <div className="flex items-center gap-3"><button className={secondary} disabled={page===1} onClick={()=>setPage(v=>v-1)}>Previous</button>
+          Page {page}<button className={secondary} disabled={!data.hasMore} onClick={()=>setPage(v=>v+1)}>Next</button></div>
+      </>}
     </>}
     {data&&tab==="reports"&&data.recurring&&<>
       <QualityNotifications/>
@@ -429,5 +317,6 @@ export default function Quality() {
       <h2 className="text-lg font-semibold">Defect types</h2>
       {data.taxonomy?.map(t=><p key={t.code} className="text-sm">{t.label} · {t.active?"Active":"Inactive"}</p>)}
     </section>}
+    {data?.role&&<QualityOperationsMap role={data.role} manager={!!data.manager}/>}
   </main>;
 }

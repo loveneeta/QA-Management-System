@@ -11,6 +11,6 @@ export async function GET(req:NextRequest) {
   const people=await withTenantContext({tenantId,userId,isSuperAdmin:s.user.isSuperAdmin},async c=>
     (await c.query(`SELECT u.id,u.full_name FROM tenant_memberships m JOIN users u ON u.id=m.user_id
       WHERE m.tenant_id=$1 AND m.status='active' AND u.status='active'
-      AND m.role_id IN ('PRODUCTION_SUPERVISOR','QA_MANAGER','COMPANY_ADMIN') ORDER BY u.full_name`,[tenantId])).rows);
+      AND m.role_id IN ('PRODUCTION_SUPERVISOR','PRODUCTION_STAFF','QA_MANAGER','COMPANY_ADMIN') ORDER BY u.full_name`,[tenantId])).rows);
   return NextResponse.json({people});
 }

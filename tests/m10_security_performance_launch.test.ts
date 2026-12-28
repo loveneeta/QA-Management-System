@@ -288,7 +288,7 @@ async function runM10Tests() {
         versionTag: "v1.0.0-PROD",
         notes: "Commercial manufacturing release sign-off",
         timestamp: new Date().toISOString(),
-        readinessCheck: "10/10_CRITERIA_VERIFIED",
+        readinessCheck: "Test fixture, no checks run",
       };
 
       const signature = crypto

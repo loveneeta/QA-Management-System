@@ -15,6 +15,16 @@ CREATE TABLE IF NOT EXISTS manufacturing_plans (
   created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(tenant_id,order_item_id),
   CHECK (sourcing <> 'outsource' OR nullif(trim(supplier_name),'') IS NOT NULL)
 );
+CREATE TABLE IF NOT EXISTS production_stage_tasks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES companies(id),
+  order_item_id uuid NOT NULL REFERENCES production_order_items(id) ON DELETE CASCADE,
+  stage text NOT NULL CHECK(stage IN ('assembly_fit','polishing','packing','dispatch')),
+  planned_date date NOT NULL, assigned_to uuid REFERENCES users(id),
+  delay_reason text, updated_by uuid REFERENCES users(id),
+  updated_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(tenant_id,order_item_id,stage)
+);
+CREATE INDEX IF NOT EXISTS production_stage_tasks_assignee_idx ON production_stage_tasks(tenant_id,assigned_to,planned_date);
 ALTER TABLE manufacturing_plans ADD COLUMN IF NOT EXISTS assigned_to uuid REFERENCES users(id);
 ALTER TABLE manufacturing_plans ADD COLUMN IF NOT EXISTS supplier_id uuid REFERENCES manufacturing_suppliers(id);
 CREATE TABLE IF NOT EXISTS manufacturing_events (
@@ -55,7 +65,7 @@ CREATE INDEX IF NOT EXISTS manufacturing_hardware_plan_idx ON manufacturing_hard
 CREATE INDEX IF NOT EXISTS manufacturing_checks_item_idx ON manufacturing_hardware_checks(tenant_id,hardware_id,recorded_at);
 ALTER TABLE manufacturing_hardware_checks ADD COLUMN IF NOT EXISTS nonconformance jsonb;
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['manufacturing_suppliers','manufacturing_plans','manufacturing_events','manufacturing_hardware','manufacturing_hardware_checks','manufacturing_templates'] LOOP
+  FOREACH t IN ARRAY ARRAY['manufacturing_suppliers','manufacturing_plans','manufacturing_events','manufacturing_hardware','manufacturing_hardware_checks','manufacturing_templates','production_stage_tasks'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',t);
     EXECUTE format('DROP POLICY IF EXISTS manufacturing_tenant ON %I',t);
@@ -67,6 +77,7 @@ DO $$ DECLARE t text; BEGIN
   END LOOP;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='qa_app_user') THEN
     GRANT UPDATE (assigned_to) ON manufacturing_plans TO qa_app_user;
+    GRANT UPDATE (planned_date,assigned_to,delay_reason,updated_by,updated_at) ON production_stage_tasks TO qa_app_user;
   END IF;
 END $$;
 `;

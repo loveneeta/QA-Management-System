@@ -481,6 +481,21 @@ async function runM13FactoryAcceptanceTests() {
     assert.strictEqual(inlPutRes.status, 200);
     console.log("  [PASS] Step 4b: All 5 initial pieces documented with photo evidence via API.");
 
+    // Inline and midline gate each other, so the QA manager signs each one before the next begins.
+    const approveStage = async (inspectionId: string, label: string) => {
+      const res = await approveInspectionHandler(makeJsonRequest(
+        `http://localhost:3000/api/qc/inspections/${inspectionId}/approve`, "POST", qaManagerSessionId,
+        { decision: "approved", notes: `${label} accepted`, password: "FactorySecure2026!" }
+      ), { params: Promise.resolve({ id: inspectionId }) });
+      assert.strictEqual(res.status, 200, `${label} approval: ${JSON.stringify(await res.clone().json())}`);
+    };
+
+    const midlineBody = { stage: "midline", orderId, orderItemId, floorId, samplingRuleType: "manual", samplingReason: "Early attempt",
+      inspectedQuantity: 10, productionProgressPct: 50 };
+    const earlyMidline = await createInspectionHandler(makeJsonRequest("http://localhost:3000/api/qc/inspections", "POST", inspectorSessionId, midlineBody));
+    assert.strictEqual(earlyMidline.status, 409, "Midline must wait for the inline decision");
+    await approveStage(inlInspId, "Inline");
+
     // Step 5: Midline QC (midline) — Configurable Sampling & Polishing
     console.log("  Step 5: Midline QC Inspection via API Handlers");
     const midReq = makeJsonRequest("http://localhost:3000/api/qc/inspections", "POST", inspectorSessionId, {
@@ -511,6 +526,8 @@ async function runM13FactoryAcceptanceTests() {
     const midPutRes = await updateInspectionHandler(midPutReq, { params: Promise.resolve({ id: midInspId }) });
     assert.strictEqual(midPutRes.status, 200);
     console.log("  [PASS] Step 5: Midline QC milestone sampling (10 pieces, 50% progress) verified via API.");
+
+    await approveStage(midInspId, "Midline");
 
     // Step 6: Rework Management — Create & Complete Rework Order
     console.log("  Step 6: Rework Order Lifecycle Management");
@@ -550,7 +567,7 @@ async function runM13FactoryAcceptanceTests() {
       `http://localhost:3000/api/qc/inspections/${reinspectInspId}/approve`,
       "POST",
       qaManagerSessionId,
-      { decision: "approved", notes: "Rework verified acceptable" }
+      { decision: "approved", notes: "Rework verified acceptable", password: "FactorySecure2026!" }
     );
     const reinspectApproveRes = await approveInspectionHandler(reinspectApproveReq, {
       params: Promise.resolve({ id: reinspectInspId }),
@@ -625,7 +642,7 @@ async function runM13FactoryAcceptanceTests() {
       `http://localhost:3000/api/qc/inspections/${finalInspId}/approve`,
       "POST",
       qaManagerSessionId,
-      { decision: "approved", notes: "Batch certified by QA Manager Marcus",
+      { decision: "approved", notes: "Batch certified by QA Manager Marcus", password: "FactorySecure2026!",
         packagingVerified: true, labelingVerified: true, customerRequirementsVerified: true }
     );
     const mgrApproveRes = await approveInspectionHandler(mgrApproveReq, {

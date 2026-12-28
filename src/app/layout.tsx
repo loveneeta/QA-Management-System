@@ -3,7 +3,7 @@ import "./globals.css";
 import { WorkspaceVitals } from "@/components/WorkspaceVitals";
 
 export const metadata: Metadata = {
-  title: "QA Management System",
+  title: "Noble QA",
   description: "Multi-company Quality Assurance Platform for Manufacturing Operations",
 };
 

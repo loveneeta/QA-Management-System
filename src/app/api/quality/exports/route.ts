@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, SESSION_COOKIE_NAME } from '@/lib/auth/session';
 import { withTenantContext } from '@/db';
+import { runReportJobs } from '@/lib/quality/report-jobs';
 async function actor(req:NextRequest) {
  const t=req.cookies.get(SESSION_COOKIE_NAME)?.value;const s=t?await getSession(t):null;
  return s?.user.tenantId&&['QA_MANAGER','COMPANY_ADMIN'].includes(s.user.roleId)?s.user:null;
@@ -23,5 +24,7 @@ export async function POST(req:NextRequest){
  const u=await actor(req);if(!u?.tenantId)return NextResponse.json({error:'Forbidden'},{status:403});
  const job=await withTenantContext({tenantId:u.tenantId,userId:u.userId},c=>c.query(
   'INSERT INTO quality_report_jobs(tenant_id,requested_by) VALUES($1,$2) RETURNING id',[u.tenantId,u.userId]));
+ // Prepared straight away. If this fails the scheduled job picks it up later.
+ await runReportJobs(u.tenantId).catch(e=>console.error('report job',e));
  return NextResponse.json({id:job.rows[0].id},{status:202});
 }

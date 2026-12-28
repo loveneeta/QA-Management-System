@@ -1,3 +1,4 @@
+import { refuseBlockedSupplier } from "@/lib/iso/suppliers";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 
@@ -6,7 +7,13 @@ export const stageLabels: Record<string, string> = {
   hardware: "Hardware and consumables QC", raw_material: "Raw material QC",
   machining: "Machining and component QC", assembly_fit: "White goods: assembly fit and function QC",
   assembly_verify: "Independent assembly verification", supplier_handover: "Supplier handover review", sanding: "Sanding QC",
-  polishing: "Polishing and finish QC", midline: "Midline QC", final: "Final QC", packing: "Packing and label check",
+  polishing: "Polishing and finish QC", inline: "Inline QC (first pieces)", midline: "Midline QC", final: "Final QC", packing: "Packing and label check",
+};
+export const stageTaskRoles:Record<string,string[]> = {
+  assembly_fit:["QA_INSPECTOR","QA_MANAGER"],
+  polishing:["QA_INSPECTOR","QA_MANAGER"],
+  packing:["QA_MANAGER"],
+  dispatch:["COMPANY_ADMIN","PRODUCTION_SUPERVISOR","QA_MANAGER"],
 };
 export const routingSchema = z.object({
   sourcing: z.enum(["in_house", "outsource"]),
@@ -29,7 +36,7 @@ export function routeSteps(input: RoutingInput): string[] {
     "hardware",
     ...(input.entryStage === "raw_material" ? ["raw_material"] : []),
     ...(input.entryStage !== "assembly" ? ["machining"] : []),
-    "assembly_fit", "assembly_verify", "sanding", "polishing", "midline", "final", "packing",
+    "assembly_fit", "assembly_verify", "inline", "sanding", "polishing", "midline", "final", "packing",
   ];
 }
 export async function createManufacturingPlan(client: PoolClient, tenantId: string, userId: string,
@@ -39,6 +46,8 @@ export async function createManufacturingPlan(client: PoolClient, tenantId: stri
     const supplier=(await client.query("SELECT name FROM manufacturing_suppliers WHERE tenant_id=$1 AND id=$2",
       [tenantId,input.supplierId])).rows[0];
     if (!supplier) throw new Error("Select a supplier belonging to this company.");
+    const blocked = await refuseBlockedSupplier(client, tenantId, input.supplierId);
+    if (blocked) throw new Error(blocked);
     supplierName=supplier.name;
   }
   const r = await client.query(
@@ -79,6 +88,7 @@ export const stageTopics: Record<string,string[]> = {
   assembly_fit:["Part and hardware identification","Joint fit and alignment","Door, drawer or mechanism function","Stability as specified"],
   assembly_verify:["Assembly drawing and fit","Connections and hardware security","Function and stability verification"],
   supplier_handover:["Supplier handover record","Outstanding defects resolved","Accepted quantity and traceability"],
+  inline:["First pieces match the approved drawing","Joints, assembly and hardware","Inline inspection approved with no open rework"],
   sanding:["Surface and edge preparation","Tool marks, scratches and glue residue","Profile and dimensions after sanding"],
   polishing:["Colour and sheen against approved sample","Coverage and surface defects","Drying or curing per approved instructions"],
   midline:["Process and progress records","Dimensions and assembly against approved drawing","Open defects and rework","Finish condition before final QC"],

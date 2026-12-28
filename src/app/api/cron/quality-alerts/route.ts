@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminPool, withTenantContext } from '@/db';
+import { clearExpired } from '@/lib/housekeeping';
 import { scanQualityAlerts } from '@/lib/quality/alerts';
 
 export async function GET(req:NextRequest) {
@@ -16,5 +17,6 @@ export async function GET(req:NextRequest) {
     const result=await withTenantContext({tenantId:t.id,isSuperAdmin:true},c=>scanQualityAlerts(c,t.id));
     overdue+=result.overdue; recurrence+=result.recurrence;
   }
-  return NextResponse.json({tenants:tenants.rowCount,overdue,recurrence});
+  const cleared=await clearExpired();
+  return NextResponse.json({cleared,tenants:tenants.rowCount,overdue,recurrence});
 }

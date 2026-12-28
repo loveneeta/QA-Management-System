@@ -1,3 +1,5 @@
+> Out of date. Follow GO_ONLINE.md instead.
+
 # Production Readiness Report — QA Management System
 
 Last updated: 2026-12-21 (First Execution Checkpoint)

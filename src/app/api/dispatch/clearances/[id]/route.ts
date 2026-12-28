@@ -9,6 +9,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: clearanceId } = await params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clearanceId)) {
+    return NextResponse.json({ error: "Invalid clearance ID." }, { status: 400 });
+  }
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -84,6 +87,6 @@ export async function GET(
     return NextResponse.json({ success: true, ...data });
   } catch (error: any) {
     console.error("GET /api/dispatch/clearances/[id] error:", error);
-    return NextResponse.json({ error: error.message || "Failed to load clearance" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to load clearance" }, { status: 500 });
   }
 }

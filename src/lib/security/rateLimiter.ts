@@ -120,18 +120,18 @@ export class PostgresRateLimiter {
     try {
       const res = await appPool.query(
         `INSERT INTO rate_limit_entries (key, count, window_start_ms, expires_at)
-         VALUES ($1, 1, $2, to_timestamp(($2 + $3) / 1000.0))
+         VALUES ($1, 1, $2::bigint, to_timestamp(($2::bigint + $3::bigint) / 1000.0))
          ON CONFLICT (key) DO UPDATE
          SET 
            count = CASE 
-             WHEN rate_limit_entries.window_start_ms < $4 THEN 1 
+             WHEN rate_limit_entries.window_start_ms < $4::bigint THEN 1
              ELSE rate_limit_entries.count + 1 
            END,
            window_start_ms = CASE 
-             WHEN rate_limit_entries.window_start_ms < $4 THEN $2 
+             WHEN rate_limit_entries.window_start_ms < $4::bigint THEN $2::bigint
              ELSE rate_limit_entries.window_start_ms 
            END,
-           expires_at = to_timestamp(($2 + $3) / 1000.0)
+           expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000.0)
          RETURNING count, window_start_ms;`,
         [key, now, config.windowMs, windowStart]
       );
@@ -154,7 +154,9 @@ export class PostgresRateLimiter {
         reset: resetTime,
         retryAfter,
       };
-    } catch {
+    } catch (error) {
+      // Never fail silently: a broken query here once hid that limits were not shared.
+      console.error("Rate limiter fell back to memory:", error instanceof Error ? error.message : error);
       // In case of momentary database connection drop, fail soft with in-memory limiter
       return this.localFallback.check(key, config);
     }
@@ -199,7 +201,9 @@ export const RATE_LIMIT_TIERS: Record<string, RateLimitConfig> = {
   auth: { windowMs: 60 * 1000, max: 10 }, // 10 attempts per minute
   upload: { windowMs: 60 * 1000, max: 30 }, // 30 uploads per minute
   export: { windowMs: 60 * 1000, max: 20 }, // 20 export requests per minute
-  api: { windowMs: 60 * 1000, max: 120 }, // 120 general requests per minute
+  api: { windowMs: 60 * 1000, max: 120 }, // 120 general requests per minute for one person
+  media: { windowMs: 60 * 1000, max: 600 }, // pictures and drawings; one list can show dozens
+  shared: { windowMs: 60 * 1000, max: 600 }, // everyone behind one address, so a factory on one connection is not locked out
 };
 
 export function getTierForPath(pathname: string): string {
@@ -208,6 +212,9 @@ export function getTierForPath(pathname: string): string {
   }
   if (pathname.includes("/evidence/upload")) {
     return "upload";
+  }
+  if (/^\/api\/products\/[^/]+\/(photo|drawings\/[^/]+\/view)$/.test(pathname) || /\/evidence\/[^/]+\/view$/.test(pathname)) {
+    return "media";
   }
   if (pathname.includes("/export")) {
     return "export";

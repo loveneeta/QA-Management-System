@@ -1,6 +1,16 @@
 import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 
+// Generic photo views are suggestions; companies can replace them with approved templates.
+export const defaultPhotoViews = [
+  ['front','Front view'],['back','Back view'],['left','Left side'],
+  ['right','Right side'],['detail','Joinery / hardware detail'],
+].map(([photo_code,label])=>({photo_code,label,guide_text:`Capture a clear ${label.toLowerCase()} of this piece.`,
+  aspect_width:4,aspect_height:3,required:false,active:true,version:1}));
+export function withDefaultPhotoViews(photos: typeof defaultPhotoViews) {
+  return [...defaultPhotoViews.filter(view=>!photos.some(photo=>photo.photo_code===view.photo_code)),...photos];
+}
+
 // Capture the effective configuration when an inspection starts. Template rows
 // are versioned; product overrides can change, so retain their values as well.
 export async function loadQualityRequirements(
@@ -41,7 +51,7 @@ export async function loadQualityRequirements(
     ])).digest('hex'),
   }));
   return { format_version: 2, captured_at: new Date().toISOString(), product: p,
-    checklist: checklist.rows[0] || null, photos: photos.rows, tests: pinnedTests };
+    checklist: checklist.rows[0] || null, photos: withDefaultPhotoViews(photos.rows), tests: pinnedTests };
 }
 
 export type QualityRequirements = Awaited<ReturnType<typeof loadQualityRequirements>>;

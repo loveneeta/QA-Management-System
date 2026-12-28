@@ -1,3 +1,5 @@
+> Out of date. Follow GO_ONLINE.md instead.
+
 # Deployment Guide — QA Management System
 
 Last updated: 2026-12-21

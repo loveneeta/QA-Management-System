@@ -21,9 +21,12 @@ export async function POST(req:NextRequest) {
   if(!equal(req.headers.get('x-hub-signature-256')||'',signature))return new NextResponse('Forbidden',{status:403});
   let payload;
   try {payload=JSON.parse(raw.toString('utf8'));}catch{return new NextResponse('Invalid JSON',{status:400});}
-  if(payload.object!=='whatsapp_business_account')return NextResponse.json({ok:true});
+  if(payload?.object!=='whatsapp_business_account')return NextResponse.json({ok:true});
+  if(payload.entry!==undefined&&!Array.isArray(payload.entry))return new NextResponse('Invalid payload',{status:400});
   try {
-    for(const entry of payload.entry||[]) for(const change of entry.changes||[]) {
+    for(const entry of payload.entry||[]) {
+      if(entry?.changes!==undefined&&!Array.isArray(entry.changes))continue;
+      for(const change of entry?.changes||[]) {
       const v=change.value, phone=String(v?.metadata?.phone_number_id||'');
       if(!/^\d{5,30}$/.test(phone))continue;
       const channel=(await adminPool.query('SELECT tenant_id FROM whatsapp_channels WHERE phone_number_id=$1 AND enabled=true',[phone])).rows[0];
@@ -36,6 +39,7 @@ export async function POST(req:NextRequest) {
           [channel.tenant_id,m.id.slice(0,300),phone,m.from,m.type,
             m.type==='text'?String(m.text?.body||'').slice(0,5000):null,
             m.type==='image'?String(m.image?.id||'').slice(0,100):null]));
+      }
       }
     }
     return NextResponse.json({ok:true});

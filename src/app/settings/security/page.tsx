@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { PasswordSettings } from "@/components/PasswordSettings";
 
 interface MfaStatus {
   mfaEnabled: boolean;
@@ -112,7 +113,7 @@ export default function SecuritySettingsPage() {
           ← Back to Dashboard
         </Link>
       </div>
-      <h1 className="text-2xl font-bold text-slate-900">Account Security &amp; Multi-Factor Authentication</h1>
+      <h1 className="text-2xl font-bold text-slate-900">Account security</h1>
 
       {error && (
         <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
@@ -220,6 +221,7 @@ export default function SecuritySettingsPage() {
           )}
         </section>
       )}
+      <PasswordSettings/>
     </main>
   );
 }

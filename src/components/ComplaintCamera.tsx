@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-export function ComplaintCamera({onCapture,onClose,onDevicePicker}:{
+export function ComplaintCamera({onCapture,onClose,onDevicePicker,order,sku,defect}:{
   onCapture:(file:File)=>void;onClose:()=>void;onDevicePicker:()=>void;
+  order?:string;sku?:string;defect?:string;
 }) {
  const video=useRef<HTMLVideoElement>(null);
  const [ready,setReady]=useState(false),[error,setError]=useState(""),[attempt,setAttempt]=useState(0);
@@ -25,8 +26,15 @@ export function ComplaintCamera({onCapture,onClose,onDevicePicker}:{
   const canvas=document.createElement("canvas");
   const scale=Math.min(1,1920/Math.max(v.videoWidth,v.videoHeight));
   canvas.width=Math.round(v.videoWidth*scale);canvas.height=Math.round(v.videoHeight*scale);
-  canvas.getContext("2d")?.drawImage(v,0,0,canvas.width,canvas.height);
-  canvas.toBlob(blob=>{if(blob)onCapture(new File([blob],`complaint-${Date.now()}.jpg`,{type:"image/jpeg"}));
+  const ctx=canvas.getContext("2d");if(!ctx)return;
+  ctx.drawImage(v,0,0,canvas.width,canvas.height);
+  const capturedAt=new Date().toISOString();
+  const lines=[`COMPLAINT EVIDENCE · ${capturedAt}`,`ORDER ${order||"Not selected"} · SKU ${sku||"Not selected"}`,
+    `DEFECT ${defect||"Not selected"}`];
+  const height=lines.length*24+16;ctx.fillStyle="rgba(15,23,42,.82)";ctx.fillRect(0,canvas.height-height,canvas.width,height);
+  ctx.fillStyle="#fff";ctx.font=`600 ${Math.max(13,Math.round(canvas.width/72))}px sans-serif`;
+  lines.forEach((line,index)=>ctx.fillText(line,14,canvas.height-height+24+index*24,canvas.width-28));
+  canvas.toBlob(blob=>{if(blob)onCapture(new File([blob],`complaint-${Date.now()}.jpg`,{type:"image/jpeg",lastModified:Date.parse(capturedAt)}));
     else setError("Could not capture photo. Try again.");},"image/jpeg",0.88);
  }
  return <div className="evidence-overlay" role="dialog" aria-modal="true" aria-label="Complaint camera">

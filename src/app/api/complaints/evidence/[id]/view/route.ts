@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import path from 'path';
+import sharp from 'sharp';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, SESSION_COOKIE_NAME } from '@/lib/auth/session';
 import { withTenantContext } from '@/db';
@@ -7,7 +8,7 @@ import { getTenantFile } from '@/lib/storage';
 import { recordAuditEvent } from '@/lib/audit';
 
 const allRoles = new Set(['QA_MANAGER', 'COMPANY_ADMIN', 'AUDITOR']);
-const reporterRoles = new Set(['EMPLOYEE_REPORTER', 'QA_INSPECTOR', 'PRODUCTION_SUPERVISOR']);
+const reporterRoles = new Set(['EMPLOYEE_REPORTER', 'PRODUCTION_STAFF', 'QA_INSPECTOR', 'PRODUCTION_SUPERVISOR']);
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const { tenantId, userId, roleId } = session.user;
   if (!allRoles.has(roleId) && !reporterRoles.has(roleId)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const variant = req.nextUrl.searchParams.get('variant');
-  if (variant && !['original', 'watermarked', 'derivative'].includes(variant)) {
+  if (variant && !['original', 'watermarked', 'derivative', 'thumb'].includes(variant)) {
     return NextResponse.json({ error: 'Invalid image variant.' }, { status: 400 });
   }
   if (variant === 'original' && !allRoles.has(roleId)) return NextResponse.json({ error: 'Original access is restricted.' }, { status: 403 });
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return result.rows[0] || null;
   });
   if (!record) return NextResponse.json({ error: 'Evidence not found.' }, { status: 404 });
-  const choice = variant || 'derivative';
+  const thumb = variant === 'thumb', choice = thumb ? 'derivative' : variant || 'derivative';
   const filePath = choice === 'original' ? record.original_file_path :
     choice === 'derivative' ? record.derivative_file_path : record.watermarked_file_path;
   const expectedHash = choice === 'original' ? record.sha256_original :
@@ -45,11 +46,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (crypto.createHash('sha256').update(file.buffer).digest('hex') !== expectedHash) {
     return NextResponse.json({ error: 'Evidence checksum mismatch.' }, { status: 500 });
   }
+  if (thumb) {
+    // A board shows dozens of these at once. Opening the photo itself is what gets logged.
+    const small = await sharp(file.buffer).resize({ width: 320, height: 240, fit: 'cover' }).webp({ quality: 72 }).toBuffer();
+    return new NextResponse(new Uint8Array(small), { headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' } });
+  }
   await recordAuditEvent({ tenantId, userId, actorRole: roleId, action: 'EVIDENCE_VIEWED',
     entityType: 'quality_case_evidence', entityId: id, changes: { variant: choice, caseId: record.case_id } });
+  const contentType = choice === 'derivative' ? 'image/webp' : choice === 'original' ? record.mime_type : 'image/jpeg';
+  const ext = contentType === 'image/webp' ? 'webp' : contentType === 'image/png' ? 'png' : 'jpg';
   return new NextResponse(new Uint8Array(file.buffer), { headers: {
-    'Content-Type': choice === 'derivative' ? 'image/webp' : choice === 'original' ? record.mime_type : 'image/jpeg',
-    'Content-Disposition': `inline; filename="complaint-${id}.${choice === 'derivative' ? 'webp' : 'jpg'}"`,
+    'Content-Type': contentType,
+    'Content-Disposition': `inline; filename="complaint-${id}.${ext}"`,
     'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
   } });
 }

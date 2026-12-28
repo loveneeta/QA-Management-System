@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 
-export function ComplaintEvidenceGallery({ ids }: { ids: string[] }) {
+export function ComplaintEvidenceGallery({ ids, title }: { ids: string[]; title?: string }) {
   const [index,setIndex]=useState<number|null>(null);
   useEffect(()=>{
     if(index===null)return;
@@ -17,7 +17,7 @@ export function ComplaintEvidenceGallery({ ids }: { ids: string[] }) {
   if(!ids.length)return null;
   const src=(id:string)=>"/api/complaints/evidence/"+id+"/view";
   return <div className="complaint-gallery">
-    <p className="text-sm font-semibold">Evidence photos ({ids.length})</p>
+    {title !== "" && <p className="text-sm font-semibold">{title || `Evidence photos (${ids.length})`}</p>}
     <div className="photo-previews">{ids.map((id,i)=><button type="button" key={id} onClick={()=>setIndex(i)} aria-label={"View evidence photo "+(i+1)}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src(id)} alt={"Evidence "+(i+1)} loading="lazy"/><span>Photo {i+1}</span>

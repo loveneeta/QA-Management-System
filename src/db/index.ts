@@ -3,6 +3,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 
 const { Pool } = pg;
+// A DATE has no time zone. Left to the driver it becomes local midnight, which turns into the day before once it is sent as UTC.
+pg.types.setTypeParser(1082, (value) => value);
 
 const port = process.env.PGPORT || process.env.DATABASE_PORT || "5434";
 
@@ -66,24 +68,25 @@ export async function withTenantContext<T>(
   fn: (client: pg.PoolClient) => Promise<T>
 ): Promise<T> {
   const client = await appPool.connect();
+  let broken = false;
   try {
     await client.query("BEGIN;");
 
-    // Transaction-local parameters (third arg 'true' makes it transaction-local, equivalent to SET LOCAL)
-    await client.query("SELECT set_config('app.tenant_id', $1, true);", [context.tenantId]);
-    if (context.userId) {
-      await client.query("SELECT set_config('app.user_id', $1, true);", [context.userId]);
-    }
-    await client.query("SELECT set_config('app.is_super_admin', $1, true);", [
-      context.isSuperAdmin ? "true" : "false",
-    ]);
+    // Transaction-local parameters (third arg 'true' makes it transaction-local, equivalent to SET LOCAL), sent in one trip.
+    // The two timeouts stop a stuck query, or a request that died half way, from holding a connection and its locks.
+    await client.query(
+      `SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.is_super_admin', $3, true),
+              set_config('statement_timeout', '60000', true), set_config('idle_in_transaction_session_timeout', '60000', true);`,
+      [context.tenantId, context.userId || "", context.isSuperAdmin ? "true" : "false"]
+    );
 
     const result = await fn(client);
 
     await client.query("COMMIT;");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK;");
+    // If even the rollback fails the connection is dead. Report the first error, and do not reuse the connection.
+    await client.query("ROLLBACK;").catch(() => { broken = true; });
     throw error;
   } finally {
     // Explicit defense-in-depth: Reset context variables before returning client to the pool
@@ -92,8 +95,8 @@ export async function withTenantContext<T>(
         "SELECT set_config('app.tenant_id', '', false), set_config('app.user_id', '', false), set_config('app.is_super_admin', 'false', false);"
       );
     } catch {
-      // Ignore reset error on closed client
+      broken = true;
     }
-    client.release();
+    client.release(broken);
   }
 }

@@ -104,7 +104,9 @@ export const RATE_LIMIT_TIERS: Record<string, RateLimitConfig> = {
   auth: { windowMs: 60 * 1000, max: 10 }, // 10 attempts per minute
   upload: { windowMs: 60 * 1000, max: 30 }, // 30 uploads per minute
   export: { windowMs: 60 * 1000, max: 20 }, // 20 export requests per minute
-  api: { windowMs: 60 * 1000, max: 120 }, // 120 general requests per minute
+  api: { windowMs: 60 * 1000, max: 120 }, // 120 general requests per minute for one person
+  media: { windowMs: 60 * 1000, max: 600 }, // pictures and drawings; one list can show dozens
+  shared: { windowMs: 60 * 1000, max: 600 }, // everyone behind one address, so a factory on one connection is not locked out
 };
 
 export function getTierForPath(pathname: string): string {
@@ -113,6 +115,9 @@ export function getTierForPath(pathname: string): string {
   }
   if (pathname.includes("/evidence/upload")) {
     return "upload";
+  }
+  if (/^\/api\/products\/[^/]+\/(photo|drawings\/[^/]+\/view)$/.test(pathname) || /\/evidence\/[^/]+\/view$/.test(pathname)) {
+    return "media";
   }
   if (pathname.includes("/export")) {
     return "export";

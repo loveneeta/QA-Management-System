@@ -1,26 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
-import { createManufacturingPlan, routingSchema } from "@/lib/manufacturing";
-
-const orderItemInputSchema = z.object({
-  productId: z.string().uuid(),
-  orderedQuantity: z.number().int().positive(),
-  batchNumber: z.string().max(100).optional(),
-  routing: routingSchema,
-});
-
-const createOrderSchema = z.object({
-  customerId: z.string().uuid().optional(),
-  orderNumber: z.string().min(2).max(100),
-  targetDispatchDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
-  priority: z.enum(["standard", "rush", "urgent"]).default("standard"),
-  notes: z.string().optional(),
-  items: z.array(orderItemInputSchema).min(1),
-});
+import { readPage, uuidOrNull } from "@/lib/paging";
+import { createOrder, createOrderSchema, OrderError } from "@/lib/orders/create";
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -32,20 +16,36 @@ export async function GET(req: NextRequest) {
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+  if (!session.user.isSuperAdmin && !hasPermission(session.user.roleId, "orders:read")) {
+    return NextResponse.json({ error: "Your role cannot view orders." }, { status: 403 });
+  }
 
-  const orders = await withTenantContext(
+  const params = req.nextUrl.searchParams, { q, like, limit, offset } = readPage(params);
+  // One order can hold hundreds of lots. The list shows the first few; ?id= returns that order in full.
+  const only = uuidOrNull(params.get("id")), lineLimit = only ? 2000 : 8;
+  const { orders, total, counts } = await withTenantContext(
     {
       tenantId: session.user.tenantId,
       userId: session.user.userId,
       isSuperAdmin: session.user.isSuperAdmin,
     },
     async (client) => {
+      const from = `FROM production_orders po LEFT JOIN customers c ON c.id = po.customer_id AND c.tenant_id = po.tenant_id
+        WHERE po.tenant_id = $1 AND ($2::uuid IS NULL OR po.id = $2)
+        ${q ? `AND (po.order_number ILIKE $3 ESCAPE '\\' OR to_jsonb(po)->>'sales_order_number' ILIKE $3 ESCAPE '\\' OR c.name ILIKE $3 ESCAPE '\\' OR po.id IN (SELECT i.order_id FROM production_order_items i
+          JOIN products p ON p.id = i.product_id AND p.tenant_id = i.tenant_id
+          WHERE i.tenant_id = $1 AND (p.sku ILIKE $3 ESCAPE '\\' OR p.name ILIKE $3 ESCAPE '\\' OR i.batch_number ILIKE $3 ESCAPE '\\')))` : ""}`;
+      const values = [session.user.tenantId, only, ...(q ? [like] : [])];
+      const counts = Object.fromEntries((await client.query(`SELECT po.status, count(*)::int n ${from} GROUP BY po.status`, values)).rows.map((r) => [r.status, r.n])) as Record<string, number>;
       const res = await client.query(
-        `SELECT po.id, po.order_number, po.order_date, po.target_dispatch_date,
+        `WITH page AS (SELECT po.*, c.name customer_name, c.code customer_code ${from} ORDER BY po.created_at DESC, po.id LIMIT ${limit} OFFSET ${offset}),
+         lines AS (SELECT poi.*, row_number() OVER (PARTITION BY poi.order_id ORDER BY poi.created_at, poi.batch_number NULLS FIRST, poi.id) line_no
+           FROM production_order_items poi WHERE poi.tenant_id = $1 AND poi.order_id IN (SELECT id FROM page))
+         SELECT po.id, po.order_number, to_jsonb(po)->>'sales_order_number' AS sales_order_number, po.order_date, po.target_dispatch_date,
                 po.priority, po.status, po.notes, po.created_at,
-                c.id AS customer_id, c.name AS customer_name, c.code AS customer_code,
+                po.customer_id, po.customer_name, po.customer_code,
                 COUNT(poi.id)::int AS item_count,
-                COALESCE(SUM(poi.ordered_quantity), 0)::int AS total_quantity,
+                COALESCE(SUM(poi.ordered_quantity), 0)::bigint::float8 AS total_quantity,
                 COALESCE(
                   json_agg(
                     json_build_object(
@@ -58,26 +58,29 @@ export async function GET(req: NextRequest) {
                       'routing', (SELECT json_build_object('id',mp.id,'sourcing',mp.sourcing,
                         'entryStage',mp.entry_stage,'supplierName',mp.supplier_name)
                         FROM manufacturing_plans mp WHERE mp.tenant_id=poi.tenant_id AND mp.order_item_id=poi.id),
+                      'stageTasks', (SELECT coalesce(json_agg(json_build_object('id',st.id,'stage',st.stage,
+                        'plannedDate',st.planned_date,'assignedTo',st.assigned_to,'delayReason',st.delay_reason)
+                        ORDER BY st.planned_date), '[]'::json) FROM production_stage_tasks st
+                        WHERE st.tenant_id=poi.tenant_id AND st.order_item_id=poi.id),
+                      'clearedQuantity', poi.final_qc_cleared_quantity,
+                      'dispatchedQuantity', poi.dispatched_quantity,
                       'status', poi.status
-                    )
-                  ) FILTER (WHERE poi.id IS NOT NULL), '[]'::json
+                    ) ORDER BY poi.line_no
+                  ) FILTER (WHERE poi.line_no <= ${lineLimit}), '[]'::json
                 ) AS items
-         FROM production_orders po
-         LEFT JOIN customers c ON c.id = po.customer_id AND c.tenant_id = po.tenant_id
-         LEFT JOIN production_order_items poi ON poi.order_id = po.id AND poi.tenant_id = po.tenant_id
-         LEFT JOIN products p ON p.id = poi.product_id AND p.tenant_id = po.tenant_id
-         WHERE po.tenant_id = $1
-         GROUP BY po.id, po.order_number, po.order_date, po.target_dispatch_date,
-                  c.id, c.name, c.code
-         ORDER BY po.created_at DESC`,
-        [session.user.tenantId]
-      );
-      return res.rows;
+         FROM page po
+         LEFT JOIN lines poi ON poi.order_id = po.id
+         LEFT JOIN products p ON p.id = poi.product_id AND p.tenant_id = poi.tenant_id
+         GROUP BY to_jsonb(po), po.id, po.order_number, po.order_date, po.target_dispatch_date, po.priority, po.status, po.notes, po.created_at,
+                  po.customer_id, po.customer_name, po.customer_code
+         ORDER BY po.created_at DESC, po.id`, values);
+      return { orders: res.rows, counts, total: Object.values(counts).reduce((a, b) => a + b, 0) };
     }
   );
 
-  return NextResponse.json({ success: true, orders });
+  return NextResponse.json({ success: true, orders, total, counts, hasMore: offset + orders.length < total });
 }
+
 
 export async function POST(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -103,84 +106,28 @@ export async function POST(req: NextRequest) {
 
   const parsed = createOrderSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Validation error", details: parsed.error.format() }, { status: 400 });
+    return NextResponse.json({ error: parsed.error.issues.find((issue) => issue.code === "custom")?.message || "Validation error", details: parsed.error.format() }, { status: 400 });
   }
 
-  const { customerId, orderNumber, targetDispatchDate, priority, notes, items } = parsed.data;
+  const { orderNumber } = parsed.data;
 
-  const newOrder = await withTenantContext(
+  let newOrder;
+  try {
+    newOrder = await withTenantContext(
     {
       tenantId: session.user.tenantId,
       userId: session.user.userId,
       isSuperAdmin: session.user.isSuperAdmin,
     },
-    async (client) => {
-      // 1. Verify customer belongs to tenant if provided
-      if (customerId) {
-        const custCheck = await client.query(
-          "SELECT id FROM customers WHERE id = $1 AND tenant_id = $2",
-          [customerId, session.user.tenantId]
-        );
-        if (custCheck.rows.length === 0) {
-          throw new Error("Customer not found in this company.");
-        }
-      }
-
-      // 2. Verify all products belong to this tenant
-      for (const item of items) {
-        const prodCheck = await client.query(
-          "SELECT id FROM products WHERE id = $1 AND tenant_id = $2",
-          [item.productId, session.user.tenantId]
-        );
-        if (prodCheck.rows.length === 0) {
-          throw new Error(`Product ${item.productId} does not belong to this company.`);
-        }
-      }
-
-      // 3. Insert order
-      const orderRes = await client.query(
-        `INSERT INTO production_orders (
-           tenant_id, customer_id, order_number, target_dispatch_date, priority, status, notes
-         ) VALUES ($1, $2, $3, $4, $5, 'pending_inline_qc', $6)
-         RETURNING id, order_number, order_date, target_dispatch_date, priority, status, notes, created_at`,
-        [
-          session.user.tenantId,
-          customerId || null,
-          orderNumber.toUpperCase(),
-          new Date(targetDispatchDate),
-          priority,
-          notes || null,
-        ]
-      );
-      const createdOrder = orderRes.rows[0];
-
-      // 4. Insert items
-      const createdItems = [];
-      for (const item of items) {
-        const itemRes = await client.query(
-          `INSERT INTO production_order_items (
-             tenant_id, order_id, product_id, ordered_quantity, batch_number, status
-           ) VALUES ($1, $2, $3, $4, $5, 'pending_inline_qc')
-           RETURNING id, product_id, ordered_quantity, batch_number, status`,
-          [
-            session.user.tenantId,
-            createdOrder.id,
-            item.productId,
-            item.orderedQuantity,
-            item.batchNumber || null,
-          ]
-        );
-        await createManufacturingPlan(client, session.user.tenantId!, session.user.userId,
-          itemRes.rows[0].id, item.productId, item.routing);
-        createdItems.push(itemRes.rows[0]);
-      }
-
-      return {
-        ...createdOrder,
-        items: createdItems,
-      };
-    }
+    (client) => createOrder(client, { tenantId: session.user.tenantId!, userId: session.user.userId }, parsed.data)
   );
+  } catch (error) {
+    if (error instanceof OrderError) return NextResponse.json({ error: error.message }, { status: 400 });
+    if ((error as { code?: string }).code === "23505") return NextResponse.json({ error: `Order number ${orderNumber.toUpperCase()} is already in use.` }, { status: 409 });
+    if (error instanceof Error && /supplier/i.test(error.message)) return NextResponse.json({ error: error.message }, { status: 400 });
+    console.error("POST /api/orders error:", error);
+    return NextResponse.json({ error: "The order was not created. Try again." }, { status: 500 });
+  }
 
   await recordAuditEvent({
     tenantId: session.user.tenantId,

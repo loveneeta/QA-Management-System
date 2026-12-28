@@ -36,6 +36,7 @@ export async function GET(req: NextRequest) {
         `SELECT c.id, c.code, c.name, c.domain, c.logo_url, c.watermark_text,
                 c.address, c.phone, c.email, c.storage_allocation_mb, c.status, c.created_at,
                 (SELECT COUNT(*)::int FROM tenant_memberships tm WHERE tm.tenant_id = c.id AND tm.status = 'active') AS member_count,
+                (SELECT coalesce(sum(e.file_size_bytes),0)::float FROM qc_evidence e WHERE e.tenant_id = c.id) AS storage_used_bytes,
                 (SELECT COUNT(*)::int FROM factory_floors ff WHERE ff.tenant_id = c.id) AS floor_count,
                 (SELECT COUNT(*)::int FROM factory_departments fd WHERE fd.tenant_id = c.id) AS department_count
          FROM companies c

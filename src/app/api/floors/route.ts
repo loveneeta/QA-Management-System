@@ -34,6 +34,9 @@ export async function GET(req: NextRequest) {
         `SELECT ff.id, ff.name, ff.code, ff.description, ff.status, ff.created_at,
                 COUNT(DISTINCT fd.id)::int AS department_count,
                 COUNT(DISTINCT ufa.user_id)::int AS assigned_user_count,
+                COALESCE((SELECT array_agg(u.full_name ORDER BY u.full_name) FROM user_floor_assignments a JOIN tenant_memberships m ON m.user_id=a.user_id AND m.tenant_id=a.tenant_id AND m.status='active'
+                  JOIN users u ON u.id=a.user_id WHERE a.tenant_id=ff.tenant_id AND a.floor_id=ff.id),'{}') AS people,
+                (SELECT count(*)::int FROM qc_inspections i WHERE i.tenant_id=ff.tenant_id AND i.floor_id=ff.id AND i.status IN ('draft','in_progress','submitted','under_review')) AS open_inspections,
                 COALESCE(
                   jsonb_agg(
                     DISTINCT jsonb_build_object('id', fd.id, 'name', fd.name, 'code', fd.code, 'description', fd.description)
@@ -43,7 +46,7 @@ export async function GET(req: NextRequest) {
          LEFT JOIN factory_departments fd ON fd.floor_id = ff.id AND fd.tenant_id=ff.tenant_id
          LEFT JOIN user_floor_assignments ufa ON ufa.floor_id = ff.id AND ufa.tenant_id=ff.tenant_id
          WHERE ff.tenant_id = $1
-         GROUP BY ff.id, ff.name, ff.code, ff.description, ff.status, ff.created_at
+         GROUP BY ff.id, ff.tenant_id, ff.name, ff.code, ff.description, ff.status, ff.created_at
          ORDER BY ff.created_at DESC`,
         [session.user.tenantId]
       );

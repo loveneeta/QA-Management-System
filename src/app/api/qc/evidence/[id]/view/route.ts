@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/roles";
+import { assignedInspectionScope, repairPhotoScope } from "@/lib/auth/inspection-scope";
 import { withTenantContext } from "@/db";
 import { getTenantFile } from "@/lib/storage";
 import { recordAuditEvent } from "@/lib/audit";
@@ -32,13 +33,17 @@ export async function GET(
   }
 
   // RBAC: Must have a valid QC/audit/evidence read permission (blocks EMPLOYEE_REPORTER / INTEGRATION_SERVICE)
-  const canReadEvidence =
+  const canReadAll =
     session.user.isSuperAdmin ||
     hasPermission(session.user.roleId, "qc:read_all") ||
-    hasPermission(session.user.roleId, "qc:read_assigned") ||
-    hasPermission(session.user.roleId, "evidence:capture") ||
     hasPermission(session.user.roleId, "reports:read_all") ||
     hasPermission(session.user.roleId, "reports:view_all");
+  const canReadEvidence =
+    canReadAll ||
+    hasPermission(session.user.roleId, "qc:read_assigned") ||
+    hasPermission(session.user.roleId, "evidence:capture") ||
+    // The photos of a repair assigned to this person; the query below allows no others.
+    hasPermission(session.user.roleId, "rework:update_assigned");
 
   if (!canReadEvidence) {
     return NextResponse.json(
@@ -73,13 +78,15 @@ export async function GET(
     },
     async (client) => {
       const res = await client.query(
-        `SELECT id, tenant_id, inspection_id, file_name, mime_type,
-                original_file_path, watermarked_file_path,
-                derivative_file_path, thumbnail_file_path,
-                sha256_original, sha256_watermarked, sha256_derivative
-         FROM qc_evidence
-         WHERE tenant_id = $1 AND id = $2`,
-        [session.user.tenantId, evidenceId]
+        `SELECT e.id, e.tenant_id, e.inspection_id, e.file_name, e.mime_type,
+                e.original_file_path, e.watermarked_file_path,
+                e.derivative_file_path, e.thumbnail_file_path,
+                e.sha256_original, e.sha256_watermarked, e.sha256_derivative
+         FROM qc_evidence e
+         JOIN qc_inspections qi ON qi.id = e.inspection_id AND qi.tenant_id = e.tenant_id
+         WHERE e.tenant_id = $1 AND e.id = $2
+         ${canReadAll ? "" : `AND (${assignedInspectionScope(session.user.roleId, 3, "qi")} OR ${repairPhotoScope(3)})`}`,
+        canReadAll ? [session.user.tenantId, evidenceId] : [session.user.tenantId, evidenceId, session.user.userId]
       );
       return res.rows[0] || null;
     }

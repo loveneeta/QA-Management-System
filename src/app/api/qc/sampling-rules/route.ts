@@ -1,21 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { createSamplingRuleSchema } from "@/lib/qc/setup-schemas";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
 
-const createSamplingRuleSchema = z.object({
-  stage: z.enum(["raw_material", "component", "white_goods", "inline", "midline", "final"]).default("midline"),
-  name: z.string().min(1),
-  ruleType: z.enum(["fixed_quantity", "percentage", "batch", "milestone", "manual"]),
-  fixedQuantity: z.number().int().min(1).optional(),
-  percentage: z.number().min(0.1).max(100).optional(),
-  batchSampleSize: z.number().int().min(1).optional(),
-  milestonePercentage: z.number().int().min(1).max(100).optional(),
-  isDefault: z.boolean().default(false),
-  description: z.string().optional(),
-});
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -27,6 +17,9 @@ export async function GET(req: NextRequest) {
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+
+  if (!session.user.isSuperAdmin && !["qc:read_all", "qc:read_assigned", "qc:manage_sampling", "reports:view_all", "reports:read_all"].some((p) => hasPermission(session.user.roleId, p)))
+    return NextResponse.json({ error: "Your role cannot view this setup." }, { status: 403 });
 
   const { searchParams } = new URL(req.url);
   const stage = searchParams.get("stage") || "midline";
@@ -52,7 +45,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ rules });
   } catch (error: any) {
     console.error("GET /api/qc/sampling-rules error:", error);
-    return NextResponse.json({ error: error.message || "Failed to fetch sampling rules" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to fetch sampling rules" }, { status: 500 });
   }
 }
 
@@ -136,6 +129,6 @@ export async function POST(req: NextRequest) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: error.issues }, { status: 400 });
     }
-    return NextResponse.json({ error: error.message || "Failed to create sampling rule" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to create sampling rule" }, { status: 500 });
   }
 }

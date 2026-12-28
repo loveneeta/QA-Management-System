@@ -1,9 +1,11 @@
+import { NOT_READY } from "@/lib/operations/ready";
+import { scopeReady } from "@/lib/scope/ready";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { adminPool, withTenantContext } from "@/db";
 import { recordAuditEvent } from "@/lib/audit";
-import { hasPermission, ROLE_DEFINITIONS, RoleId } from "@/lib/auth/roles";
+import { hasPermission, ROLE_DEFINITIONS, RoleId, NOT_FOR_PEOPLE } from "@/lib/auth/roles";
 
 const updateUserSchema = z.object({
   roleId: z.string().optional(),
@@ -111,6 +113,8 @@ export async function PATCH(
   if (data.roleId && !ROLE_DEFINITIONS[data.roleId as RoleId]) {
     return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
   }
+  if (data.roleId === "PRODUCTION_STAFF" && !(await scopeReady(adminPool))) return NextResponse.json({ error: NOT_READY }, { status: 409 });
+  if (data.roleId && NOT_FOR_PEOPLE.includes(data.roleId)) return NextResponse.json({ error: "This role is for connected software, not for people." }, { status: 400 });
 
   const adminClient = await adminPool.connect();
 
@@ -157,10 +161,10 @@ export async function PATCH(
       await adminClient.query(
         `UPDATE users SET 
            full_name = COALESCE($1, full_name),
-           phone = COALESCE($2, phone),
+           phone = CASE WHEN $4::boolean THEN $2 ELSE phone END,
            updated_at = NOW()
          WHERE id = $3`,
-        [data.fullName || null, data.phone || null, targetUserId]
+        [data.fullName || null, data.phone || null, targetUserId, data.phone !== undefined]
       );
     }
 
