@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getSession, switchSessionTenant, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { getSession, sessionDigest, switchSessionTenant, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { recordAuditEvent } from "@/lib/audit";
 
 const schema = z.object({
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
       actorRole: updated.user.roleId,
       action: "AUTH_SWITCH_TENANT",
       entityType: "session",
-      entityId: sessionId,
+      entityId: sessionDigest(sessionId),
       changes: {
         fromTenantId: currentSession.user.tenantId,
         toTenantId: updated.user.tenantId,

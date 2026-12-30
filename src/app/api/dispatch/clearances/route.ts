@@ -1,18 +1,23 @@
+import { LIST_LIMIT, newest, readPage } from "@/lib/paging";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
 import { recordAuditEvent } from "@/lib/audit";
+import { lockNumberSequence } from "@/lib/db/number-sequence";
 
 const createClearanceSchema = z.object({
   inspectionId: z.string().uuid(),
   clearedQuantity: z.number().int().min(1),
-  packagingVerified: z.boolean().default(true),
-  labelingVerified: z.boolean().default(true),
-  customerRequirementsVerified: z.boolean().default(true),
+  packagingVerified: z.literal(true),
+  labelingVerified: z.literal(true),
+  customerRequirementsVerified: z.literal(true),
   notes: z.string().optional(),
 });
+class ClearanceRuleError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -34,7 +39,7 @@ export async function GET(req: NextRequest) {
   const orderId = searchParams.get("orderId");
 
   try {
-    const clearances = await withTenantContext(
+    const page = newest(await withTenantContext(
       {
         tenantId: session.user.tenantId,
         userId: session.user.userId,
@@ -73,17 +78,22 @@ export async function GET(req: NextRequest) {
           query += ` AND dc.order_id = $${params.length}`;
         }
 
-        query += ` ORDER BY dc.cleared_at DESC`;
+        const { q, like } = readPage(searchParams);
+        if (q) {
+          params.push(like);
+          query += ` AND concat_ws(' ', dc.clearance_number, po.order_number, p.sku, p.name, c.name) ILIKE $${params.length} ESCAPE '\\'`;
+        }
+        query += ` ORDER BY dc.cleared_at DESC LIMIT ${LIST_LIMIT + 1}`;
 
         const res = await client.query(query, params);
         return res.rows;
       }
-    );
+    ));
 
-    return NextResponse.json({ success: true, clearances });
+    return NextResponse.json({ success: true, clearances: page.rows, hasMore: page.hasMore });
   } catch (error: any) {
     console.error("GET /api/dispatch/clearances error:", error);
-    return NextResponse.json({ error: error.message || "Failed to load clearances" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to load clearances" }, { status: 500 });
   }
 }
 
@@ -142,33 +152,41 @@ export async function POST(req: NextRequest) {
            FROM qc_inspections qi
            JOIN production_orders po ON po.id = qi.order_id AND po.tenant_id = qi.tenant_id
            JOIN production_order_items poi ON poi.id = qi.order_item_id AND poi.tenant_id = qi.tenant_id
-           WHERE qi.id = $1 AND qi.tenant_id = $2`,
+           WHERE qi.id = $1 AND qi.tenant_id = $2 FOR UPDATE OF qi`,
           [inspectionId, session.user.tenantId]
         );
 
         if (inspRes.rows.length === 0) {
-          throw new Error("Final QC inspection not found in this company.");
+          throw new ClearanceRuleError("Final QC inspection not found in this company.", 404);
         }
         const insp = inspRes.rows[0];
 
         // Strict PRD 8.4 gate: Inspection must be Final QC and approved
         if (insp.stage !== "final") {
-          throw new Error(`Dispatch clearance requires a Final QC inspection (stage is ${insp.stage}).`);
+          throw new ClearanceRuleError(`Dispatch clearance requires a Final QC inspection (stage is ${insp.stage}).`, 400);
         }
         if (insp.status !== "approved") {
-          throw new Error(`Dispatch clearance requires an approved Final QC inspection (status is ${insp.status}).`);
+          throw new ClearanceRuleError(`Dispatch clearance requires an approved Final QC inspection (status is ${insp.status}).`, 400);
         }
         if (clearedQuantity > insp.accepted_quantity) {
-          throw new Error(`Cleared quantity (${clearedQuantity}) cannot exceed Final QC accepted quantity (${insp.accepted_quantity}).`);
+          throw new ClearanceRuleError(`Cleared quantity (${clearedQuantity}) cannot exceed Final QC accepted quantity (${insp.accepted_quantity}).`, 400);
         }
 
+        const line = (await client.query("SELECT ordered_quantity,final_qc_cleared_quantity FROM production_order_items WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+          [insp.order_item_id, session.user.tenantId])).rows[0];
+        const room = line.ordered_quantity - line.final_qc_cleared_quantity;
+        if (clearedQuantity > room) throw new ClearanceRuleError(`Only ${room} of ${line.ordered_quantity} pieces are still to be cleared.`, 409);
+
         // 2. Generate Clearance Sequence
+        await client.query("SELECT 1 FROM qc_dispatch_clearances WHERE tenant_id=$1 AND inspection_id=$2", [session.user.tenantId,inspectionId])
+          .then(r=>{if(r.rowCount) throw new ClearanceRuleError("A clearance already exists for this inspection.", 409);});
+        await lockNumberSequence(client, session.user.tenantId!, "clearances");
         const year = new Date().getFullYear();
         const countRes = await client.query(
-          `SELECT COUNT(*)::int as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
+          `SELECT COALESCE(MAX(substring(clearance_number from '([0-9]+)$')::bigint),0)::text as count FROM qc_dispatch_clearances WHERE tenant_id = $1 AND clearance_number LIKE $2`,
           [session.user.tenantId, `DSP-${year}-%`]
         );
-        const seq = (countRes.rows[0].count + 1).toString().padStart(4, "0");
+        const seq = (Number(countRes.rows[0].count) + 1).toString().padStart(4, "0");
         const clearanceNumber = `DSP-${year}-${seq}`;
 
         // 3. Insert clearance record
@@ -219,7 +237,7 @@ export async function POST(req: NextRequest) {
           await client.query(
             `UPDATE production_orders
              SET status = 'ready_for_dispatch', updated_at = NOW()
-             WHERE id = $1 AND tenant_id = $2`,
+             WHERE id = $1 AND tenant_id = $2 AND status NOT IN ('partially_dispatched','completed','on_hold')`,
             [insp.order_id, session.user.tenantId]
           );
         }
@@ -246,7 +264,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, clearance }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof ClearanceRuleError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("POST /api/dispatch/clearances error:", error);
-    return NextResponse.json({ error: error.message || "Failed to create dispatch clearance" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to create dispatch clearance" }, { status: 500 });
   }
 }

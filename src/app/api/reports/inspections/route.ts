@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { withTenantContext } from "@/db";
 import { hasPermission } from "@/lib/auth/roles";
+import { readFilters, recordFilters, resultDate } from "@/lib/reports/metrics";
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -32,10 +33,8 @@ export async function GET(req: NextRequest) {
   const stage = searchParams.get("stage");
   const status = searchParams.get("status");
   const sku = searchParams.get("sku");
-  const categoryId = searchParams.get("categoryId");
-  const inspectorId = searchParams.get("inspectorId");
   const orderId = searchParams.get("orderId");
-  const limit = Math.min(500, parseInt(searchParams.get("limit") || "100", 10));
+  const limit = Math.min(500, Math.max(1, Number.parseInt(searchParams.get("limit") || "100", 10) || 100));
 
   try {
     const inspections = await withTenantContext(
@@ -49,7 +48,7 @@ export async function GET(req: NextRequest) {
           SELECT 
             qi.id, qi.inspection_number, qi.stage, qi.status,
             qi.inspected_quantity, qi.accepted_quantity, qi.rework_quantity, qi.rejected_quantity,
-            qi.is_reinspection, qi.created_at, qi.approved_at,
+            qi.is_reinspection, qi.created_at, qi.submitted_at, qi.approved_at, count(*) OVER ()::int AS total_count,
             po.id AS order_id, po.order_number, po.priority AS order_priority,
             p.id AS product_id, p.name AS product_name, p.sku, p.finish,
             cat.name AS category_name,
@@ -74,11 +73,11 @@ export async function GET(req: NextRequest) {
 
         if (fromDate) {
           params.push(fromDate);
-          query += ` AND qi.created_at >= $${params.length}::timestamptz`;
+          query += ` AND ${resultDate("qi")} >= $${params.length}::timestamptz`;
         }
         if (toDate) {
           params.push(toDate);
-          query += ` AND qi.created_at <= $${params.length}::timestamptz`;
+          query += ` AND ${resultDate("qi")} <= $${params.length}::timestamptz`;
         }
         if (stage && stage !== "ALL") {
           params.push(stage);
@@ -89,17 +88,10 @@ export async function GET(req: NextRequest) {
           query += ` AND qi.status = $${params.length}`;
         }
         if (sku) {
-          params.push(`%${sku}%`);
-          query += ` AND (p.sku ILIKE $${params.length} OR p.name ILIKE $${params.length})`;
+          params.push(`%${sku.trim().slice(0, 100).replace(/[\\%_]/g, "\\$&")}%`);
+          query += ` AND concat_ws(' ', p.sku, p.name, po.order_number, to_jsonb(po)->>'sales_order_number', qi.inspection_number) ILIKE $${params.length} ESCAPE '\\'`;
         }
-        if (categoryId) {
-          params.push(categoryId);
-          query += ` AND p.category_id = $${params.length}`;
-        }
-        if (inspectorId) {
-          params.push(inspectorId);
-          query += ` AND qi.inspector_id = $${params.length}`;
-        }
+        query += recordFilters("qi", readFilters(searchParams), params);
         if (orderId) {
           params.push(orderId);
           query += ` AND qi.order_id = $${params.length}`;
@@ -113,11 +105,11 @@ export async function GET(req: NextRequest) {
       }
     );
 
-    return NextResponse.json({ success: true, count: inspections.length, inspections });
+    return NextResponse.json({ success: true, count: inspections.length, total: inspections[0]?.total_count ?? 0, inspections });
   } catch (error: any) {
     console.error("GET /api/reports/inspections error:", error);
     return NextResponse.json(
-      { error: error.message || "Failed to load inspection reports" },
+      { error: "Failed to load inspection reports" },
       { status: 500 }
     );
   }

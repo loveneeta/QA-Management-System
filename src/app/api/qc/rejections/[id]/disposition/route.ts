@@ -15,11 +15,20 @@ const dispositionSchema = z.object({
   dispositionNotes: z.string().min(1, "Disposition justification/notes are mandatory"),
 });
 
+class DispositionError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+  }
+}
+
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success) {
+    return NextResponse.json({ error: "Invalid rejection ID." }, { status: 400 });
+  }
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!sessionId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -32,7 +41,7 @@ export async function POST(
 
   const roleId = session.user.roleId;
   // Segregation of Duties: strictly require rejection:disposition (QA Manager or Company Admin)
-  if (!roleId || !hasPermission(roleId, "rejection:disposition")) {
+  if (!session.user.isSuperAdmin && (!roleId || !hasPermission(roleId, "rejection:disposition"))) {
     return NextResponse.json(
       { error: "Forbidden: only authorized QA Managers or Company Admins can disposition rejected goods" },
       { status: 403 }
@@ -51,11 +60,17 @@ export async function POST(
       },
       async (client) => {
         const checkRes = await client.query(
-          `SELECT * FROM qc_rejections WHERE id = $1 AND tenant_id = $2`,
+          `SELECT id, disposition_status FROM qc_rejections WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
           [id, session.user.tenantId]
         );
         if (checkRes.rows.length === 0) {
-          throw new Error("Rejection record not found");
+          throw new DispositionError("Rejection record not found", 404);
+        }
+        if (checkRes.rows[0].disposition_status !== "pending_disposition") {
+          throw new DispositionError(
+            `Rejection record has already been dispositioned (${checkRes.rows[0].disposition_status}).`,
+            409
+          );
         }
 
         const updateRes = await client.query(
@@ -96,10 +111,13 @@ export async function POST(
 
     return NextResponse.json({ rejection: updated });
   } catch (error: any) {
-    console.error("POST /api/qc/rejections/[id]/disposition error:", error);
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.errors }, { status: 400 });
+    if (error instanceof DispositionError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    return NextResponse.json({ error: error.message || "Failed to authorize disposition" }, { status: 500 });
+    if (error instanceof z.ZodError) {
+      return NextResponse.json({ error: error.issues }, { status: 400 });
+    }
+    console.error("POST /api/qc/rejections/[id]/disposition error:", error);
+    return NextResponse.json({ error: "Failed to authorize disposition" }, { status: 500 });
   }
 }

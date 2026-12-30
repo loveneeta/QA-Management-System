@@ -1,6 +1,20 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { rememberFloor, usualFloor } from "@/lib/setup/floors";
+import { InspectorPicker } from "@/components/InspectorPicker";
+import { SignatureField } from "@/components/SignatureField";
+import React, { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { BuyerInspections } from "@/components/BuyerInspections";
+import { useSettled } from "@/lib/use-settled";
+import { ShipmentPapers } from "@/components/ShipmentPapers";
+import { hasPermission } from "@/lib/auth/roles";
+import { SearchSelect } from "./SearchSelect";
+import { describeLimits, LEVELS, type AcceptanceLevel, type AcceptancePlan } from "@/lib/qc/acceptance";
+import { findLines, lineLabel, type OrderLine } from "@/lib/pickers";
+import { ProductPhoto } from "./ProductPhoto";
+import { useOpenNew } from "@/lib/use-open-new";
 import { CameraEvidenceModal } from "./CameraEvidenceModal";
 import { EvidenceViewerModal, EvidenceItem } from "./EvidenceViewerModal";
 import {
@@ -111,6 +125,7 @@ export interface DispatchClearance {
 }
 
 export interface DispatchShipment {
+  packing?: { cartons?: { cartons: number; perCarton: number; grossKg?: number | null; size?: string | null }[]; vehicle?: string | null; driver?: string | null } | null;
   id: string;
   shipment_number: string;
   clearance_id: string;
@@ -137,7 +152,7 @@ interface FinalQCInspection {
   id: string;
   inspection_number: string;
   stage: string;
-  status: "draft" | "in_progress" | "completed" | "approved" | "rejected";
+  status: "draft" | "in_progress" | "submitted" | "completed" | "approved" | "rejected" | "rework_required";
   inspected_quantity: number;
   accepted_quantity: number;
   rework_quantity: number;
@@ -157,21 +172,22 @@ interface FinalQCInspection {
   defects?: any[];
 }
 
+type SamplingOffer = { ready: boolean; lotSize?: number; failures?: number; reason?: string | null; plans?: AcceptancePlan[] };
+
 export function FinalQCModule({
   user,
-  orders,
   floors,
   showToast,
   onRefreshOrders,
 }: {
   user: UserProfile | null;
-  orders: OrderItem[];
   floors: FloorItem[];
   showToast: (type: "success" | "error", text: string) => void;
   onRefreshOrders?: () => void;
 }) {
+  const router = useRouter();
   const notify = (msg: string, type: "success" | "error" = "success") => showToast(type, msg);
-  const [activeSubTab, setActiveSubTab] = useState<"clearances" | "inspections" | "shipments">("clearances");
+  const [activeSubTab, setActiveSubTab] = useState<"clearances" | "inspections" | "shipments" | "buyer">("inspections");
   const [loading, setLoading] = useState(false);
 
   // Clearances State
@@ -192,18 +208,35 @@ export function FinalQCModule({
 
   // Inspections State
   const [inspections, setInspections] = useState<FinalQCInspection[]>([]);
+  const [inspectionSearch, setInspectionSearch] = useState("");
+  const [inspectionStatus, setInspectionStatus] = useState("all");
+  const [inspectionLoadError, setInspectionLoadError] = useState("");
   const [selectedInspection, setSelectedInspection] = useState<FinalQCInspection | null>(null);
   const [newInspectionModalOpen, setNewInspectionModalOpen] = useState(false);
   const [newOrderLineId, setNewOrderLineId] = useState("");
-  const [newFloorId, setNewFloorId] = useState(floors[0]?.id || "");
-  const [newDepartmentId, setNewDepartmentId] = useState(floors[0]?.departments?.[0]?.id || "");
+  const [newFloorId, setNewFloorId] = useState("");
+  const [newDepartmentId, setNewDepartmentId] = useState("");
   const [newSampleSize, setNewSampleSize] = useState<number>(10);
   const [creatingInspection, setCreatingInspection] = useState(false);
 
   // Manager Approval State
-  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [approvalNotes, setApprovalNotes] = useState("");
-  const [approvalAction, setApprovalAction] = useState<"approve" | "reject">("approve");
+  const [sampling, setSampling] = useState<SamplingOffer | null>(null);
+  const [level, setLevel] = useState<AcceptanceLevel | null>(null);
+  const [lotFinished, setLotFinished] = useState(false);
+  const [correction, setCorrection] = useState("");
+  useEffect(() => {
+    setSampling(null); setLevel(null); setLotFinished(false); setCorrection("");
+    if (!newOrderLineId) return;
+    let live = true;
+    fetch(`/api/qc/acceptance?orderItemId=${newOrderLineId}`, { cache: "no-store" }).then(async (r) => { if (!r.ok || !live) return; const offer = await r.json(); setSampling(offer); if (offer.lotSize) setNewSampleSize(Math.min(10000, offer.lotSize)); }).catch(() => {});
+    return () => { live = false; };
+  }, [newOrderLineId]);
+  const chosenPlan = sampling?.plans?.find((p) => p.level === level) || null;
+  const [foundLines, setFoundLines] = useState<Record<string, OrderLine>>({});
+  const [heldLines, setHeldLines] = useState<Record<string, { name: string; reason: string }>>({});
+  const [signPassword, setSignPassword] = useState("");
+  const [signError, setSignError] = useState<string | null>(null);
   const [submittingApproval, setSubmittingApproval] = useState(false);
 
   // Camera & Evidence Modal State
@@ -221,58 +254,75 @@ export function FinalQCModule({
     user?.roleId === "QA_MANAGER" ||
     user?.roleId === "PRODUCTION_SUPERVISOR";
   const canPerformQC =
-    user?.isSuperAdmin ||
-    user?.roleId === "COMPANY_ADMIN" ||
     user?.roleId === "QA_MANAGER" ||
     user?.roleId === "QA_INSPECTOR";
 
+  // The server searches too, so records older than the newest 300 can be found.
+  const [more, setMore] = useState({ clearances: false, shipments: false, inspections: false });
+  const clearanceSearch = useSettled(searchQuery), finalSearch = useSettled(inspectionSearch);
+
+  const [newInspector, setNewInspector] = useState("");
+
   // Load Data
-  const loadClearances = async () => {
+  const loadClearances = useCallback(async () => {
     try {
-      const url = clearanceFilter !== "ALL" ? `/api/dispatch/clearances?status=${clearanceFilter}` : `/api/dispatch/clearances`;
+      const url = `/api/dispatch/clearances?${new URLSearchParams({ status: clearanceFilter, q: clearanceSearch })}`;
       const res = await fetch(url);
       const data = await res.json();
       if (data.success) {
-        setClearances(data.clearances || []);
+        setClearances(data.clearances || []); setMore((m) => ({ ...m, clearances: !!data.hasMore }));
       }
     } catch (err) {
       console.error("Failed to load clearances:", err);
     }
-  };
+  },[clearanceFilter, clearanceSearch]);
 
-  const loadShipments = async () => {
+  const loadShipments = useCallback(async () => {
     try {
       const res = await fetch("/api/dispatch/shipments");
       const data = await res.json();
       if (data.success) {
-        setShipments(data.shipments || []);
+        setShipments(data.shipments || []); setMore((m) => ({ ...m, shipments: !!data.hasMore }));
       }
     } catch (err) {
       console.error("Failed to load shipments:", err);
     }
-  };
+  },[]);
 
-  const loadFinalInspections = async () => {
+  const loadFinalInspections = useCallback(async () => {
     try {
-      const res = await fetch("/api/qc/inspections?stage=final");
+      const res = await fetch(`/api/qc/inspections?${new URLSearchParams({ stage: "final", q: finalSearch })}`);
       const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Could not load Final QC inspections.");
+      setInspectionLoadError("");
       if (data.success) {
-        setInspections(data.inspections || []);
+        setInspections(data.inspections || []); setMore((m) => ({ ...m, inspections: !!data.hasMore }));
       }
     } catch (err) {
-      console.error("Failed to load final inspections:", err);
+      setInspectionLoadError(err instanceof Error ? err.message : "Could not load Final QC inspections.");
     }
-  };
+  },[finalSearch]);
 
-  const reloadAll = async () => {
+  const reloadAll = useCallback(async () => {
     setLoading(true);
     await Promise.all([loadClearances(), loadShipments(), loadFinalInspections()]);
     setLoading(false);
-  };
+  },[loadClearances,loadShipments,loadFinalInspections]);
 
   useEffect(() => {
     reloadAll();
-  }, [clearanceFilter]);
+  }, [reloadAll]);
+  // A scanned label opens this page already searching for its order.
+  useEffect(() => { const q = new URLSearchParams(window.location.search).get("q"); if (q) { setSearchQuery(q); setInspectionSearch(q); } }, []);
+  useEffect(() => {
+    if (!newInspectionModalOpen) return;
+    let live = true;
+    fetch("/api/qc/lines", { cache: "no-store" }).then(async (r) => (r.ok ? r.json() : { lines: [] })).then((d) => {
+      if (live) setHeldLines(Object.fromEntries(d.lines.filter((l: { process: { blocked: { final: string | null } } }) => l.process.blocked.final)
+        .map((l: { id: string; order_number: string; product_name: string; process: { blocked: { final: string } } }) => [l.id, { name: `${l.order_number}, ${l.product_name}`, reason: l.process.blocked.final }])));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [newInspectionModalOpen]);
 
   // Create Final QC Inspection
   const handleCreateInspection = async (e: React.FormEvent) => {
@@ -284,15 +334,19 @@ export function FinalQCModule({
 
     setCreatingInspection(true);
     try {
+      const line = foundLines[newOrderLineId];
+      if (!line) throw new Error("Select a valid production order line.");
       const res = await fetch("/api/qc/inspections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          orderLineId: newOrderLineId,
+          orderId: line.order_id,
+          orderItemId: newOrderLineId,
           stage: "final",
+          inspectorId: newInspector || undefined,
           floorId: newFloorId || undefined,
           departmentId: newDepartmentId || undefined,
-          sampleSize: Number(newSampleSize) || 10,
+          ...(chosenPlan ? { acceptance: { level: chosenPlan.level, lotFinished, correction: correction.trim() || undefined } } : { inspectedQuantity: Number(newSampleSize) || 1 }),
         }),
       });
 
@@ -301,51 +355,16 @@ export function FinalQCModule({
         throw new Error(data.error || "Failed to create Final QC inspection");
       }
 
-      notify(`Final QC Inspection ${data.inspection.inspectionNumber} created successfully`, "success");
+      notify(newInspector ? `${data.inspection.inspection_number} is assigned. The inspector has been told.` : `${data.inspection.inspection_number} started.`, "success");
       setNewInspectionModalOpen(false);
       reloadAll();
       if (onRefreshOrders) onRefreshOrders();
+      if (newInspector) return;
+      router.push(`/qc/inspection/${data.inspection.id}`);
     } catch (err: any) {
       notify(err.message, "error");
     } finally {
       setCreatingInspection(false);
-    }
-  };
-
-  // Submit Manager Approval (generates Clearance)
-  const handleApproveInspection = async () => {
-    if (!selectedInspection) return;
-    setSubmittingApproval(true);
-
-    try {
-      const res = await fetch(`/api/qc/inspections/${selectedInspection.id}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: approvalAction,
-          notes: approvalNotes || undefined,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || `Failed to ${approvalAction} inspection`);
-      }
-
-      notify(
-        data.clearance
-          ? `Final QC approved! Dispatch Clearance ${data.clearance.clearanceNumber} created.`
-          : `Inspection ${approvalAction}ed successfully.`,
-        "success"
-      );
-      setApprovalModalOpen(false);
-      setSelectedInspection(null);
-      reloadAll();
-      if (onRefreshOrders) onRefreshOrders();
-    } catch (err: any) {
-      notify(err.message, "error");
-    } finally {
-      setSubmittingApproval(false);
     }
   };
 
@@ -420,92 +439,55 @@ export function FinalQCModule({
       (c.customer_name && c.customer_name.toLowerCase().includes(q))
     );
   });
+  const filteredInspections = inspections.filter(i => {
+    const query=inspectionSearch.trim().toLowerCase();
+    return (!query || [i.inspection_number,i.order_number,i.sku,i.product_name,i.inspector_name]
+      .some(v=>(v||"").toLowerCase().includes(query))) &&
+      (inspectionStatus==="all" || i.status===inspectionStatus);
+  });
+  const openNewInspection = () => {
+    setNewOrderLineId("");setNewSampleSize(1);
+    setNewFloorId(usualFloor(floors));setNewDepartmentId("");
+    setNewInspectionModalOpen(true);
+  };
+
+  useOpenNew("new_final", openNewInspection);
 
   return (
     <div className="space-y-6">
-      {/* Top Banner / Milestone Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-qa-navy to-slate-900 border border-slate-700/60 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-96 bg-gradient-to-l from-qa-accent/10 to-transparent pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-3">
-              <span>Final QC & Dispatch Clearance</span>
-            </h1>
-            <p className="text-slate-300 text-sm mt-1 max-w-2xl">
-              Only units inspected and accepted in Final QC are eligible for dispatch. Rejected and rework units remain locked.
-            </p>
+      <header className="space-y-4 border border-qa-border bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-blue-700">Quality workspace</p>
+            <h1 className="text-2xl font-bold text-qa-navy">Final QC &amp; Dispatch</h1>
+            <p className="text-sm text-slate-600">Inspect finished goods, review results and release accepted units.</p>
           </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={reloadAll}
-              disabled={loading}
-              className="px-3.5 py-2 bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 rounded-xl text-xs font-semibold text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-qa-accent" : ""}`} />
-              <span>Refresh</span>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={reloadAll} disabled={loading}
+              className="inline-flex min-h-[44px] items-center gap-2 border border-qa-border bg-white px-4 py-2 text-sm font-semibold text-qa-navy disabled:opacity-50">
+              <RefreshCw size={16} className={loading ? "animate-spin" : ""}/> Refresh
             </button>
-
-            {canPerformQC && (
-              <button
-                onClick={() => setNewInspectionModalOpen(true)}
-                className="px-4 py-2 bg-gradient-to-r from-qa-accent to-blue-600 hover:from-blue-600 hover:to-qa-accent rounded-xl text-xs font-bold text-white shadow-lg shadow-qa-accent/25 flex items-center gap-2 transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>New Final QC</span>
-              </button>
-            )}
+            {canPerformQC && <button onClick={openNewInspection}
+              className="inline-flex min-h-[44px] items-center gap-2 border border-blue-700 bg-blue-700 px-4 py-2 text-sm font-semibold text-white">
+              <Plus size={18}/> New Final QC
+            </button>}
           </div>
         </div>
+        <nav aria-label="Final QC views" className="quality-tabs">
+          {([
+            ["inspections","Inspections",inspections.length],
+            ["clearances","Dispatch clearances",clearances.length],
+            ["shipments","Shipment records",shipments.length],
+            ["buyer","Buyer inspections",null]
+          ] as const).map(([key,title,count])=><button key={key} aria-current={activeSubTab===key ? "page" : undefined}
+            onClick={()=>setActiveSubTab(key)}
+            className={activeSubTab===key ? "selected" : ""}>
+            {title} {count !== null && <span className="ml-1 text-xs font-normal">({count})</span>}
+          </button>)}
+        </nav>
+      </header>
 
-        {/* Sub-tabs Navigation */}
-        <div className="flex items-center gap-2 mt-6 pt-5 border-t border-slate-700/60 overflow-x-auto text-xs font-semibold">
-          <button
-            onClick={() => setActiveSubTab("clearances")}
-            className={`px-4 py-2 rounded-lg flex items-center gap-2 transition whitespace-nowrap ${
-              activeSubTab === "clearances"
-                ? "bg-qa-accent text-white shadow"
-                : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            <span>Dispatch Clearances</span>
-            <span className="ml-1.5 px-2 py-0.2 rounded-full text-[10px] bg-slate-900/60 font-mono">
-              {clearances.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveSubTab("inspections")}
-            className={`px-4 py-2 rounded-lg flex items-center gap-2 transition whitespace-nowrap ${
-              activeSubTab === "inspections"
-                ? "bg-qa-accent text-white shadow"
-                : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-            }`}
-          >
-            <PackageCheck className="w-4 h-4" />
-            <span>Final QC Inspections</span>
-            <span className="ml-1.5 px-2 py-0.2 rounded-full text-[10px] bg-slate-900/60 font-mono">
-              {inspections.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveSubTab("shipments")}
-            className={`px-4 py-2 rounded-lg flex items-center gap-2 transition whitespace-nowrap ${
-              activeSubTab === "shipments"
-                ? "bg-qa-accent text-white shadow"
-                : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-            }`}
-          >
-            <Truck className="w-4 h-4" />
-            <span>Shipment Records</span>
-            <span className="ml-1.5 px-2 py-0.2 rounded-full text-[10px] bg-slate-900/60 font-mono">
-              {shipments.length}
-            </span>
-          </button>
-        </div>
-      </div>
+      {activeSubTab === "buyer" && <BuyerInspections/>}
 
       {/* SUBTAB 1: DISPATCH CLEARANCES REGISTER */}
       {activeSubTab === "clearances" && (
@@ -563,7 +545,7 @@ export function FinalQCModule({
           ) : (
             <div className="bg-white border border-qa-border rounded-xl shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table data-mobile-cards className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-qa-border text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
                     <tr>
                       <th className="px-4 py-3">Clearance Ref</th>
@@ -582,7 +564,7 @@ export function FinalQCModule({
                       const isEligible = c.status === "eligible" || c.status === "partially_dispatched";
                       return (
                         <tr key={c.id} className="hover:bg-slate-50/80 transition">
-                          <td className="px-4 py-3">
+                          <td data-label="Clearance Ref" className="px-4 py-3">
                             <div className="font-mono font-bold text-qa-navy flex items-center gap-1.5">
                               <ShieldCheck className="w-3.5 h-3.5 text-qa-accent" />
                               <span>{c.clearance_number}</span>
@@ -591,8 +573,8 @@ export function FinalQCModule({
                               QC Ref: {c.inspection_number}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
-                            <div className="font-bold text-slate-800">{c.product_name}</div>
+                          <td data-label="Order & Product" className="px-4 py-3">
+                            <ProductPhoto productId={c.product_id} name="" decorative size="sm"/><div className="font-bold text-slate-800">{c.product_name}</div>
                             <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
                               <span className="font-mono font-semibold text-qa-accent">{c.sku}</span>
                               <span>•</span>
@@ -605,13 +587,13 @@ export function FinalQCModule({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-emerald-700 bg-emerald-50/40">
+                          <td data-label="Cleared Qty" className="px-4 py-3 text-center font-bold text-emerald-700 bg-emerald-50/40">
                             {c.cleared_quantity}
                           </td>
-                          <td className="px-4 py-3 text-center font-bold text-blue-700 bg-blue-50/40">
+                          <td data-label="Dispatched" className="px-4 py-3 text-center font-bold text-blue-700 bg-blue-50/40">
                             {c.dispatched_quantity}
                           </td>
-                          <td className="px-4 py-3 text-center">
+                          <td data-label="Remaining" className="px-4 py-3 text-center">
                             <span
                               className={`inline-block px-2 py-0.5 rounded font-mono font-extrabold ${
                                 c.remaining_quantity > 0
@@ -622,7 +604,7 @@ export function FinalQCModule({
                               {c.remaining_quantity}
                             </span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td data-label="Verifications" className="px-4 py-3">
                             <div className="flex flex-col gap-1 text-[10px]">
                               <span
                                 className={`inline-flex items-center gap-1 ${
@@ -642,7 +624,7 @@ export function FinalQCModule({
                               </span>
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td data-label="Status" className="px-4 py-3">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                                 c.status === "eligible"
@@ -657,13 +639,13 @@ export function FinalQCModule({
                               {c.status.replace("_", " ")}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-slate-600">
+                          <td data-label="Approved By" className="px-4 py-3 text-slate-600">
                             <div className="font-medium">{c.approved_by_name}</div>
                             <div className="text-[10px] text-slate-400">
                               {new Date(c.cleared_at).toLocaleDateString()}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td data-label="Actions" className="px-4 py-3 text-right">
                             {canShipDispatch && isEligible && c.remaining_quantity > 0 ? (
                               <button
                                 onClick={() => {
@@ -693,11 +675,13 @@ export function FinalQCModule({
         </div>
       )}
 
+      {more[activeSubTab as keyof typeof more] && <p className="hint">Showing the newest 300. Search to find older ones.</p>}
+
       {/* SUBTAB 2: FINAL QC INSPECTIONS WORKSPACE */}
       {activeSubTab === "inspections" && (
         <div className="space-y-5">
           {/* Header & Stats */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4">
             <div className="bg-white p-4 rounded-xl border border-qa-border shadow-sm">
               <span className="text-[10px] uppercase font-bold text-slate-400">Total Final QC</span>
               <div className="text-xl font-black text-qa-navy mt-1">{inspections.length}</div>
@@ -711,7 +695,7 @@ export function FinalQCModule({
             <div className="bg-white p-4 rounded-xl border border-qa-border shadow-sm">
               <span className="text-[10px] uppercase font-bold text-amber-600">Pending Review</span>
               <div className="text-xl font-black text-amber-700 mt-1">
-                {inspections.filter((i) => i.status === "completed" || i.status === "in_progress").length}
+                {inspections.filter((i) => i.status === "submitted").length}
               </div>
             </div>
             <div className="bg-white p-4 rounded-xl border border-qa-border shadow-sm">
@@ -722,133 +706,77 @@ export function FinalQCModule({
             </div>
           </div>
 
-          {/* Inspections List */}
-          {inspections.length === 0 ? (
-            <div className="bg-white border border-qa-border rounded-xl p-12 text-center shadow-sm">
-              <PackageCheck className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-              <h3 className="text-sm font-bold text-slate-700">No Final QC Inspections Active</h3>
-              <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-                Create a Final QC inspection for an order line once manufacturing, assembly, and finishing are completed.
-              </p>
-              {canPerformQC && (
-                <button
-                  onClick={() => setNewInspectionModalOpen(true)}
-                  className="mt-4 px-4 py-2 bg-qa-accent text-white rounded-lg text-xs font-bold hover:bg-blue-600 transition"
-                >
-                  Create Final QC
-                </button>
-              )}
+          <section className="space-y-3">
+            <div className="flex flex-col gap-3 border border-qa-border bg-white p-4 sm:flex-row sm:items-end">
+              <label className="block flex-1 space-y-1 text-sm font-semibold">
+                Search inspections
+                <input type="search" value={inspectionSearch} onChange={e=>setInspectionSearch(e.target.value)}
+                  placeholder="Inspection, order, SKU or product"
+                  className="block min-h-[44px] w-full border border-qa-border bg-white px-3 py-2 text-base font-normal"/>
+              </label>
+              <label className="block space-y-1 text-sm font-semibold">
+                Status
+                <select value={inspectionStatus} onChange={e=>setInspectionStatus(e.target.value)}
+                  className="block min-h-[44px] w-full border border-qa-border bg-white px-3 py-2 text-base font-normal">
+                  <option value="all">All statuses</option>
+                  {["draft","in_progress","submitted","approved","rework_required","rejected"].map(s=>
+                    <option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}
+                </select>
+              </label>
             </div>
-          ) : (
-            <div className="bg-white border border-qa-border rounded-xl shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-qa-border text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
-                    <tr>
-                      <th className="px-4 py-3">Inspection #</th>
-                      <th className="px-4 py-3">Order & Product</th>
-                      <th className="px-4 py-3 text-center">Sample Size</th>
-                      <th className="px-4 py-3 text-center">Accepted</th>
-                      <th className="px-4 py-3 text-center">Rework</th>
-                      <th className="px-4 py-3 text-center">Rejected</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Inspector</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
-                    </tr>
+            {inspectionLoadError ? <div role="alert" className="border border-red-200 bg-red-50 p-4 text-red-800">
+              <p>{inspectionLoadError}</p>
+              <button onClick={reloadAll} className="mt-2 border border-red-300 bg-white px-3 py-2 text-sm font-semibold">Retry</button>
+            </div> : loading ? <p role="status" className="p-4">Loading inspections…</p>
+              : !filteredInspections.length ? <div className="space-y-2 border border-qa-border bg-white p-5">
+                <h3 className="font-semibold">{inspections.length ? "No matching inspections" : "No Final QC inspections yet"}</h3>
+                <p className="text-sm text-slate-600">{inspections.length ? "Change the search or status filter." :
+                  "Start an inspection when the finished goods are ready."}</p>
+                {!inspections.length && canPerformQC && <button onClick={openNewInspection}
+                  className="min-h-[44px] bg-blue-700 px-4 py-2 text-sm font-semibold text-white">New Final QC</button>}
+              </div> : <div className="overflow-x-auto border border-qa-border bg-white">
+                <table data-mobile-cards className="w-full text-left text-sm">
+                  <thead className="border-b border-qa-border bg-slate-50 text-xs uppercase text-slate-600">
+                    <tr><th className="px-3 py-2">Inspection</th><th className="px-3 py-2">Order &amp; product</th>
+                      <th className="px-3 py-2">Disposition</th><th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Actions</th></tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {inspections.map((insp) => {
-                      const canApprove =
-                        canClearDispatch && (insp.status === "completed" || insp.status === "in_progress");
-                      return (
-                        <tr key={insp.id} className="hover:bg-slate-50/80 transition">
-                          <td className="px-4 py-3">
-                            <div className="font-mono font-bold text-qa-navy flex items-center gap-1.5">
-                              <PackageCheck className="w-3.5 h-3.5 text-qa-accent" />
-                              <span>{insp.inspection_number}</span>
-                            </div>
-                            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                              {new Date(insp.created_at).toLocaleDateString()}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="font-bold text-slate-800">{insp.product_name}</div>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                              <span className="font-mono font-semibold text-qa-accent">{insp.sku}</span>
-                              <span>•</span>
-                              <span>PO #{insp.order_number}</span>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-slate-700">
-                            {insp.inspected_quantity}
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-emerald-700 bg-emerald-50/40">
-                            {insp.accepted_quantity}
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-orange-700 bg-orange-50/40">
-                            {insp.rework_quantity}
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-red-700 bg-red-50/40">
-                            {insp.rejected_quantity}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                insp.status === "approved"
-                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                                  : insp.status === "completed"
-                                  ? "bg-blue-100 text-blue-800 border border-blue-300"
-                                  : insp.status === "in_progress"
-                                  ? "bg-amber-100 text-amber-800 border border-amber-300"
-                                  : insp.status === "rejected"
-                                  ? "bg-red-100 text-red-800 border border-red-300"
-                                  : "bg-slate-100 text-slate-700"
-                              }`}
-                            >
-                              {insp.status.replace("_", " ")}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-600">
-                            <div className="font-medium">{insp.inspector_name}</div>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {/* Camera Evidence Button */}
-                              <button
-                                onClick={() => {
-                                  setActiveInspectionForCamera(insp);
-                                  setCameraModalOpen(true);
-                                }}
-                                title="Capture Final QC Evidence"
-                                className="p-1.5 text-slate-500 hover:text-qa-accent hover:bg-slate-100 rounded-lg transition"
-                              >
-                                <Camera className="w-4 h-4" />
-                              </button>
-
-                              {/* Manager Clearance Gate Approval */}
-                              {canApprove && (
-                                <button
-                                  onClick={() => {
-                                    setSelectedInspection(insp);
-                                    setApprovalAction("approve");
-                                    setApprovalModalOpen(true);
-                                  }}
-                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-bold shadow-sm inline-flex items-center gap-1 transition"
-                                >
-                                  <ShieldCheck className="w-3 h-3" />
-                                  <span>Clear Dispatch</span>
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                  <tbody className="divide-y divide-qa-border">
+                    {filteredInspections.map(insp=><tr key={insp.id}>
+                      <td data-label="Inspection" className="px-3 py-3 align-top">
+                        <strong className="block text-blue-700">{insp.inspection_number}</strong>
+                        <span className="text-xs text-slate-600">{insp.inspector_name || "Unassigned"} · {new Date(insp.created_at).toLocaleDateString()}</span>
+                      </td>
+                      <td data-label="Order & product" className="px-3 py-3 align-top">
+                        <ProductPhoto productId={insp.product_id} name="" decorative size="sm"/><strong className="block text-qa-navy">{insp.product_name}</strong>
+                        <span className="text-xs text-slate-600">{insp.order_number} · {insp.sku}</span>
+                      </td>
+                      <td data-label="Disposition" className="px-3 py-3 align-top font-mono text-xs">
+                        <span className="text-slate-700">{insp.inspected_quantity} checked</span>
+                        <span className="ml-2 text-emerald-700">{insp.accepted_quantity} A</span>
+                        <span className="ml-2 text-amber-700">{insp.rework_quantity} R</span>
+                        <span className="ml-2 text-red-700">{insp.rejected_quantity} X</span>
+                      </td>
+                      <td data-label="Status" className="px-3 py-3 align-top">
+                        <span className="border border-qa-border bg-slate-50 px-2 py-1 text-xs font-semibold capitalize">{insp.status.replaceAll("_"," ")}</span>
+                      </td>
+                      <td data-label="Actions" className="px-3 py-3 align-top">
+                        <div className="flex flex-wrap gap-2">
+                          <Link href={"/qc/inspection/"+insp.id} className="inline-flex min-h-10 items-center bg-qa-navy px-3 py-2 text-xs font-semibold text-white">
+                            {canPerformQC && ["draft","in_progress"].includes(insp.status) ? "Open checklist" : "View / review"}
+                          </Link>
+                          {canPerformQC && ["draft","in_progress"].includes(insp.status) && <button type="button"
+                            onClick={()=>{setActiveInspectionForCamera(insp);setCameraModalOpen(true);}}
+                            className="inline-flex min-h-10 items-center gap-1 border border-qa-border px-3 py-2 text-xs font-semibold">
+                            <Camera size={15}/> Photo
+                          </button>}
+                        </div>
+                      </td>
+                    </tr>)}
                   </tbody>
                 </table>
-              </div>
-            </div>
-          )}
+              </div>}
+          </section>
         </div>
       )}
 
@@ -878,7 +806,7 @@ export function FinalQCModule({
           ) : (
             <div className="bg-white border border-qa-border rounded-xl shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table data-mobile-cards className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-qa-border text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
                     <tr>
                       <th className="px-4 py-3">Shipment #</th>
@@ -894,14 +822,14 @@ export function FinalQCModule({
                   <tbody className="divide-y divide-slate-100">
                     {shipments.map((s) => (
                       <tr key={s.id} className="hover:bg-slate-50/80 transition">
-                        <td className="px-4 py-3 font-mono font-bold text-qa-navy flex items-center gap-1.5">
-                          <Truck className="w-3.5 h-3.5 text-blue-600" />
-                          <span>{s.shipment_number}</span>
+                        <td data-label="Shipment #" className="px-4 py-3 font-mono font-bold text-qa-navy min-w-[210px]">
+                          <span className="flex items-center gap-1.5 whitespace-nowrap"><Truck className="w-3.5 h-3.5 text-blue-600" />{s.shipment_number}</span>
+                          <ShipmentPapers shipment={s} canEdit={hasPermission(user?.roleId || "", "dispatch:ship")} onSaved={() => void loadShipments()}/>
                         </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-qa-accent">
+                        <td data-label="Clearance Ref" className="px-4 py-3 font-mono font-semibold text-qa-accent">
                           {s.clearance_number}
                         </td>
-                        <td className="px-4 py-3">
+                        <td data-label="Order & Product" className="px-4 py-3">
                           <div className="font-bold text-slate-800">{s.product_name}</div>
                           <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
                             <span className="font-mono text-qa-accent">{s.sku}</span>
@@ -909,10 +837,10 @@ export function FinalQCModule({
                             <span>PO #{s.order_number}</span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-center font-bold text-blue-700 bg-blue-50/40 text-sm">
+                        <td data-label="Quantity Dispatched" className="px-4 py-3 text-center font-bold text-blue-700 bg-blue-50/40 text-sm">
                           {s.quantity_shipped}
                         </td>
-                        <td className="px-4 py-3">
+                        <td data-label="Carrier & Tracking" className="px-4 py-3">
                           <div className="font-bold text-slate-700">{s.carrier_name}</div>
                           {s.waybill_or_tracking ? (
                             <div className="text-[10px] font-mono text-slate-500">
@@ -922,13 +850,13 @@ export function FinalQCModule({
                             <div className="text-[10px] text-slate-400 italic">No tracking</div>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-slate-600 max-w-xs truncate">
+                        <td data-label="Destination" className="px-4 py-3 text-slate-600 max-w-xs truncate">
                           {s.destination_address || <span className="text-slate-400 italic">Factory Gate / Standard</span>}
                         </td>
-                        <td className="px-4 py-3 text-slate-600 font-medium">
+                        <td data-label="Dispatched By" className="px-4 py-3 text-slate-600 font-medium">
                           {s.dispatched_by_name}
                         </td>
-                        <td className="px-4 py-3 text-slate-500 font-mono text-[11px]">
+                        <td data-label="Date" className="px-4 py-3 text-slate-500 font-mono text-[11px]">
                           {new Date(s.dispatched_at).toLocaleString()}
                         </td>
                       </tr>
@@ -943,15 +871,17 @@ export function FinalQCModule({
 
       {/* MODAL 1: NEW FINAL QC INSPECTION */}
       {newInspectionModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="New Final QC inspection"
+            className="max-h-[calc(100dvh-16px)] w-full max-w-lg overflow-y-auto border border-qa-border bg-white p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 text-qa-navy font-bold text-base">
                 <PackageCheck className="w-5 h-5 text-qa-accent" />
-                <span>Initialize Final QC Inspection</span>
+                <span>New Final QC inspection</span>
               </div>
               <button
                 onClick={() => setNewInspectionModalOpen(false)}
+                aria-label="Close new inspection"
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
               >
                 <X className="w-5 h-5" />
@@ -959,82 +889,53 @@ export function FinalQCModule({
             </div>
 
             <form onSubmit={handleCreateInspection} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Production Order Line <span className="text-red-500">*</span>
-                </label>
-                <select
-                  value={newOrderLineId}
-                  onChange={(e) => {
-                    setNewOrderLineId(e.target.value);
-                    // auto sample size to line quantity
-                    const selected = orders
-                      .flatMap((o) => o.items)
-                      .find((i) => i.id === e.target.value);
-                    if (selected) {
-                      setNewSampleSize(selected.orderedQuantity);
-                    }
-                  }}
-                  required
-                  className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-qa-accent/20"
-                >
-                  <option value="">Select order line...</option>
-                  {orders.map((o) => (
-                    <optgroup key={o.id} label={`PO #${o.order_number} (${o.customer_name || "General"})`}>
-                      {o.items.map((i) => (
-                        <option key={i.id} value={i.id}>
-                          {i.productName} ({i.sku}) — Qty: {i.orderedQuantity} [Status: {i.status}]
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Floor Location</label>
-                  <select
-                    value={newFloorId}
-                    onChange={(e) => setNewFloorId(e.target.value)}
-                    className="w-full text-xs border border-slate-300 rounded-lg p-2.5 bg-white"
-                  >
-                    {floors.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} ({f.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
+              <SearchSelect label="Production order line" required value={newOrderLineId}
+                placeholder="Search order, product or lot"
+                onChange={value=>{setNewOrderLineId(value);if(foundLines[value])setNewSampleSize(Math.min(10000,foundLines[value].ordered_quantity));}}
+                load={async query=>{const lines=(await findLines(query)).filter(l=>!l.process.blocked.final);
+                  setFoundLines(known=>({...known,...Object.fromEntries(lines.map(l=>[l.id,l]))}));
+                  return lines.map(l=>({value:l.id,label:lineLabel(l)}));}}/>
+              {Object.keys(heldLines).length>0&&<details className="text-sm"><summary>{Object.keys(heldLines).length} {Object.keys(heldLines).length===1?"line is":"lines are"} not ready for Final QC</summary>
+                <ul className="mt-2 space-y-1">{Object.entries(heldLines).map(([id,line])=><li key={id}><strong>{line.name}</strong>: {line.reason}</li>)}</ul></details>}
+              {sampling?.ready && <fieldset className="sampling"><legend>How should this lot be checked?</legend>
+                <label className={level === null ? "is-on" : undefined}><input type="radio" name="how" checked={level === null} onChange={() => setLevel(null)}/><span><strong>Check every piece</strong><small>Only the pieces you check can be dispatched.</small></span></label>
+                {sampling.plans?.map((plan) => <label key={plan.level} className={level === plan.level ? "is-on" : undefined}><input type="radio" name="how" checked={level === plan.level} onChange={() => setLevel(plan.level)}/>
+                  <span><strong>Check a sample, {LEVELS[plan.level].label.toLowerCase()} limits</strong><small>Check {plan.sample} of {plan.lotSize.toLocaleString("en-IN")} pieces. The whole lot passes with {describeLimits(plan.limits)} pieces.</small></span></label>)}
+                {sampling.reason && <p className="hint">{sampling.reason}</p>}
+                {!!sampling.failures && !sampling.reason && <p className="hint">The last sample of this lot failed, so only the strict limits are offered.</p>}
+                {chosenPlan && <><label className="check-row"><input type="checkbox" required checked={lotFinished} onChange={(e) => setLotFinished(e.target.checked)}/>All {chosenPlan.lotSize.toLocaleString("en-IN")} pieces are finished, and I will pick the sample at random from the whole lot</label>
+                  {!!sampling.failures && <label className="field">What was sorted or corrected?<textarea rows={2} required minLength={5} maxLength={1000} value={correction} onChange={(e) => setCorrection(e.target.value)}/></label>}</>}
+              </fieldset>}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <SearchSelect label="Floor location" value={newFloorId}
+                  onChange={value=>{setNewFloorId(value);rememberFloor(value);setNewDepartmentId("");}}
+                  options={floors.map(f=>({value:f.id,label:f.name+" ("+f.code+")"}))}/>
+                {!chosenPlan && <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Sample Size (Units) <span className="text-red-500">*</span>
+                    Pieces to check <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="number"
                     min="1"
+                    max={Math.min(10000,foundLines[newOrderLineId]?.ordered_quantity||10000)}
                     value={newSampleSize}
                     onChange={(e) => setNewSampleSize(parseInt(e.target.value) || 1)}
                     required
                     className="w-full text-xs border border-slate-300 rounded-lg p-2.5"
                   />
-                </div>
+                </div>}
               </div>
 
+              <SearchSelect label="Department" value={newDepartmentId} onChange={setNewDepartmentId}
+                options={(floors.find(f=>f.id===newFloorId)?.departments||[]).map(d=>({value:d.id,label:d.name+" ("+d.code+")"}))}/>
+              <InspectorPicker show={!!user?.isSuperAdmin || hasPermission(user?.roleId || "", "qc:create")} value={newInspector} onChange={setNewInspector}/>
               {/* PRD 8.3 Auto Injected Checkpoints Notice */}
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5 text-xs text-slate-600">
                 <div className="font-bold text-slate-800 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-qa-accent" />
                   <span>Final QC Inspection Criteria</span>
                 </div>
-                <ul className="text-[11px] list-disc list-inside space-y-0.5 text-slate-600">
-                  <li>Surface finish, sheen level & color uniformity</li>
-                  <li>Joinery & dimensional tolerances (±2.0mm)</li>
-                  <li>Hardware stability, level & wobble-free seating</li>
-                  <li>Drop-test approved packaging & corner protection</li>
-                  <li>Legible barcode shipping labels & PO markings</li>
-                </ul>
+                <p>Use the product checklist and approved test procedures for this inspection. Record required photos before submitting for review.</p>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
@@ -1051,7 +952,7 @@ export function FinalQCModule({
                   className="px-5 py-2 bg-qa-accent text-white rounded-lg text-xs font-bold hover:bg-blue-600 shadow-md transition disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {creatingInspection && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Generate Inspection</span>
+                  <span>Start inspection</span>
                 </button>
               </div>
             </form>
@@ -1183,87 +1084,6 @@ export function FinalQCModule({
       )}
 
       {/* MODAL 3: QA MANAGER CLEARANCE GATE APPROVAL */}
-      {approvalModalOpen && selectedInspection && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2 text-qa-navy font-bold text-base">
-                <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                <span>QA Manager Clearance Authorization</span>
-              </div>
-              <button
-                onClick={() => setApprovalModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold text-qa-navy">
-                    Inspection: {selectedInspection.inspection_number}
-                  </span>
-                  <span className="font-mono text-slate-500">PO #{selectedInspection.order_number}</span>
-                </div>
-                <div className="text-slate-800 font-bold">{selectedInspection.product_name}</div>
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-center font-bold">
-                  <div className="bg-emerald-50 text-emerald-800 p-1.5 rounded">
-                    Accepted: {selectedInspection.accepted_quantity}
-                  </div>
-                  <div className="bg-orange-50 text-orange-800 p-1.5 rounded">
-                    Rework: {selectedInspection.rework_quantity}
-                  </div>
-                  <div className="bg-red-50 text-red-800 p-1.5 rounded">
-                    Rejected: {selectedInspection.rejected_quantity}
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-1">
-                <p className="font-bold flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                  <span>Eligible Quantity to be Cleared: {selectedInspection.accepted_quantity} units</span>
-                </p>
-                <p className="text-[11px] text-emerald-800">
-                  Authorizing will generate an official Dispatch Clearance certificate (`DSP-YYYY-XXXX`) and mark this order item as ready for physical dispatch release.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Approval Notes / Certificate Memo</label>
-                <textarea
-                  value={approvalNotes}
-                  onChange={(e) => setApprovalNotes(e.target.value)}
-                  rows={3}
-                  placeholder="e.g. All packaging drop-tests and barcode checks passed with zero deviation. Cleared for dispatch."
-                  className="w-full text-xs border border-slate-300 rounded-lg p-2.5"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setApprovalModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApproveInspection}
-                  disabled={submittingApproval}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-md transition disabled:opacity-50 flex items-center gap-1.5"
-                >
-                  {submittingApproval && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Authorize & Issue Clearance</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* CAMERA EVIDENCE CAPTURE MODAL */}
       {cameraModalOpen && activeInspectionForCamera && (
@@ -1274,6 +1094,7 @@ export function FinalQCModule({
             setActiveInspectionForCamera(null);
           }}
           inspectionId={activeInspectionForCamera.id}
+          stage="final"
           orderNumber={activeInspectionForCamera.order_number}
           sku={activeInspectionForCamera.sku}
           productName={activeInspectionForCamera.product_name}

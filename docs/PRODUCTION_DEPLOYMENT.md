@@ -1,3 +1,5 @@
+> Out of date. Follow GO_ONLINE.md instead.
+
 # Production Deployment Guide — QA Management System
 
 ## 1. System Architecture & Topology
@@ -128,9 +130,7 @@ npm run build
 ```
 
 ### Step 5: Initialize / Migrate PostgreSQL Database
-```bash
-npm run db:setup
-```
+Use `npm run online:setup`. Never run `db:setup` on a server: it sets passwords that are written in the code.
 
 ### Step 6: Start Application Cluster
 ```bash

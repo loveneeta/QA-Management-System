@@ -23,21 +23,11 @@ export async function verifyAndConsumeResetToken(rawToken: string): Promise<stri
   if (!rawToken || rawToken.length !== 64) return null;
   const tokenHash = hashResetToken(rawToken);
 
+  // One statement, so two requests with the same link cannot both succeed.
   const res = await adminPool.query(
-    `SELECT id, user_id FROM password_reset_tokens
-     WHERE token_hash = $1 AND expires_at > NOW() AND used_at IS NULL`,
+    `UPDATE password_reset_tokens SET used_at = NOW()
+     WHERE token_hash = $1 AND expires_at > NOW() AND used_at IS NULL RETURNING user_id`,
     [tokenHash]
   );
-
-  if (res.rows.length === 0) return null;
-
-  const { id, user_id } = res.rows[0];
-
-  // Mark token as consumed immediately
-  await adminPool.query(
-    `UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1`,
-    [id]
-  );
-
-  return user_id;
+  return res.rows[0]?.user_id ?? null;
 }

@@ -18,14 +18,14 @@ export async function GET(req: NextRequest) {
   }
 
   const client = await adminPool.connect();
-  let availableTenants: unknown[] = [];
+  let availableTenants: unknown[] = [], givenPassword = false;
 
   try {
     await client.query("BEGIN;");
     await client.query("SELECT set_config('app.is_super_admin', 'true', true);");
 
     const membershipsRes = await client.query(
-      `SELECT tm.tenant_id, tm.role_id, c.name AS tenant_name, c.code AS tenant_code
+      `SELECT tm.tenant_id, tm.role_id, c.name AS tenant_name, c.code AS tenant_code, c.logo_url
        FROM tenant_memberships tm
        JOIN companies c ON c.id = tm.tenant_id
        WHERE tm.user_id = $1 AND tm.status = 'active' AND c.status = 'active'
@@ -34,6 +34,11 @@ export async function GET(req: NextRequest) {
     );
 
     availableTenants = membershipsRes.rows;
+    // True while the person still uses the password their administrator typed for them.
+    givenPassword = (await client.query(
+      `SELECT action FROM audit_logs WHERE entity_type='user' AND entity_id=$1::text AND action IN ('USER_PROVISIONED','AUTH_PASSWORD_CHANGED','AUTH_PASSWORD_RESET_SUCCESS')
+       ORDER BY (action<>'USER_PROVISIONED') DESC LIMIT 1`, [session.user.userId]
+    )).rows[0]?.action === "USER_PROVISIONED";
     await client.query("COMMIT;");
   } catch (err) {
     try { await client.query("ROLLBACK;"); } catch { /* ignore */ }
@@ -46,5 +51,6 @@ export async function GET(req: NextRequest) {
     authenticated: true,
     user: session.user,
     availableTenants,
+    givenPassword,
   });
 }

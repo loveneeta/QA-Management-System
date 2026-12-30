@@ -1,13 +1,15 @@
+import { NOT_READY } from "@/lib/operations/ready";
+import { scopeReady } from "@/lib/scope/ready";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getSession, revokeAllUserSessions, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { adminPool, withTenantContext } from "@/db";
 import { recordAuditEvent } from "@/lib/audit";
-import { hasPermission, ROLE_DEFINITIONS, RoleId } from "@/lib/auth/roles";
+import { hasPermission, ROLE_DEFINITIONS, RoleId, NOT_FOR_PEOPLE } from "@/lib/auth/roles";
 
 const updateUserSchema = z.object({
   roleId: z.string().optional(),
-  status: z.enum(["active", "suspended", "disabled"]).optional(),
+  status: z.enum(["active", "suspended", "inactive"]).optional(),
   floorIds: z.array(z.string().uuid()).optional(),
   fullName: z.string().min(2).max(100).optional(),
   phone: z.string().max(50).optional(),
@@ -26,6 +28,9 @@ export async function GET(
   const session = await getSession(sessionId);
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
+  }
+  if (!hasPermission(session.user.roleId, "company:manage_users") && !session.user.isSuperAdmin) {
+    return NextResponse.json({ error: "Forbidden." }, { status: 403 });
   }
 
   const user = await withTenantContext(
@@ -108,6 +113,8 @@ export async function PATCH(
   if (data.roleId && !ROLE_DEFINITIONS[data.roleId as RoleId]) {
     return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
   }
+  if (data.roleId === "PRODUCTION_STAFF" && !(await scopeReady(adminPool))) return NextResponse.json({ error: NOT_READY }, { status: 409 });
+  if (data.roleId && NOT_FOR_PEOPLE.includes(data.roleId)) return NextResponse.json({ error: "This role is for connected software, not for people." }, { status: 400 });
 
   const adminClient = await adminPool.connect();
 
@@ -117,7 +124,7 @@ export async function PATCH(
 
     // Verify user belongs to this tenant
     const memCheck = await adminClient.query(
-      `SELECT id, role_id, status FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2`,
+      `SELECT id, role_id, status FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE`,
       [session.user.tenantId, targetUserId]
     );
 
@@ -125,16 +132,39 @@ export async function PATCH(
       await adminClient.query("ROLLBACK;");
       return NextResponse.json({ error: "User is not a member of this company." }, { status: 404 });
     }
+    if ((!session.user.isSuperAdmin && memCheck.rows[0].role_id === "PLATFORM_SUPER_ADMIN") ||
+        (targetUserId === session.user.userId && ((data.roleId && data.roleId !== memCheck.rows[0].role_id) || data.status && data.status !== "active"))) {
+      await adminClient.query("ROLLBACK;");
+      return NextResponse.json({ error: "This account cannot be changed in that way." }, { status: 403 });
+    }
+    if (data.floorIds?.length) {
+      const valid = await adminClient.query(
+        "SELECT id FROM factory_floors WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND status='active'",
+        [session.user.tenantId, [...new Set(data.floorIds)]]
+      );
+      if (valid.rowCount !== new Set(data.floorIds).size) {
+        await adminClient.query("ROLLBACK;");
+        return NextResponse.json({ error: "Choose active floors in this company." }, { status: 400 });
+      }
+    }
 
-    // Update user profile if provided
-    if (data.fullName || data.phone) {
+    // Company administrators cannot change a shared identity.
+    if (data.fullName !== undefined || data.phone !== undefined) {
+      const shared = await adminClient.query(
+        "SELECT 1 FROM tenant_memberships WHERE user_id=$1 AND tenant_id<>$2 LIMIT 1",
+        [targetUserId, session.user.tenantId]
+      );
+      if (shared.rowCount && !session.user.isSuperAdmin) {
+        await adminClient.query("ROLLBACK;");
+        return NextResponse.json({ error: "Shared account details must be managed by the account owner." }, { status: 403 });
+      }
       await adminClient.query(
         `UPDATE users SET 
            full_name = COALESCE($1, full_name),
-           phone = COALESCE($2, phone),
+           phone = CASE WHEN $4::boolean THEN $2 ELSE phone END,
            updated_at = NOW()
          WHERE id = $3`,
-        [data.fullName || null, data.phone || null, targetUserId]
+        [data.fullName || null, data.phone || null, targetUserId, data.phone !== undefined]
       );
     }
 
@@ -150,13 +180,12 @@ export async function PATCH(
       );
     }
 
-    // If status is suspended or disabled, also update user master status and revoke all sessions
-    if (data.status === "suspended" || data.status === "disabled") {
+    // A membership change affects only this company.
+    if (data.status === "suspended" || data.status === "inactive") {
       await adminClient.query(
-        `UPDATE users SET status = $1, updated_at = NOW() WHERE id = $2`,
-        [data.status, targetUserId]
+        "DELETE FROM sessions WHERE user_id=$1 AND tenant_id=$2",
+        [targetUserId, session.user.tenantId]
       );
-      await revokeAllUserSessions(targetUserId);
     }
 
     // Update floor assignments if provided
@@ -231,9 +260,9 @@ export async function DELETE(
     // Soft-deactivate membership
     const res = await adminClient.query(
       `UPDATE tenant_memberships SET status = 'inactive', updated_at = NOW()
-       WHERE tenant_id = $1 AND user_id = $2
+       WHERE tenant_id = $1 AND user_id = $2 AND ($3::boolean OR role_id <> 'PLATFORM_SUPER_ADMIN')
        RETURNING id`,
-      [session.user.tenantId, targetUserId]
+      [session.user.tenantId, targetUserId, session.user.isSuperAdmin]
     );
 
     if (res.rows.length === 0) {
@@ -241,8 +270,7 @@ export async function DELETE(
       return NextResponse.json({ error: "User is not a member of this company." }, { status: 404 });
     }
 
-    // Revoke all sessions
-    await revokeAllUserSessions(targetUserId);
+    await adminClient.query("DELETE FROM sessions WHERE user_id=$1 AND tenant_id=$2", [targetUserId, session.user.tenantId]);
 
     await adminClient.query("COMMIT;");
   } catch (err) {

@@ -19,6 +19,9 @@ const pool = new Pool({
 });
 
 export async function provisionSeniorQAAccount() {
+  if (process.env.QA_CI_FRESH_DATABASE === "true" && process.env.CI !== "true") {
+    throw new Error("Fresh CI fixture mode is only available in CI.");
+  }
   console.log("\n=========================================================================");
   console.log("  PHASE 2 & 3: PROVISIONING SENIOR QA MANAGER & SAFE LIVE UAT ENVIRONMENT");
   console.log("=========================================================================\n");
@@ -229,7 +232,7 @@ export async function provisionSeniorQAAccount() {
     const uatCmpInspId = cmpInspRes.rows[0].id;
 
     // Defect on Component QC with CAD coordinate pinpointing
-    await client.query(`DELETE FROM qc_defects WHERE inspection_id = $1`, [uatCmpInspId]);
+    if (process.env.QA_CI_FRESH_DATABASE !== "true") await client.query(`DELETE FROM qc_defects WHERE inspection_id = $1`, [uatCmpInspId]);
     const defRes = await client.query(`
       INSERT INTO qc_defects (
         tenant_id, inspection_id, piece_number, defect_code, defect_category, severity,

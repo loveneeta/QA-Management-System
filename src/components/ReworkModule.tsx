@@ -1,6 +1,10 @@
 "use client";
 
+import { useSettled } from "@/lib/use-settled";
+import { ProductPhoto } from "@/components/ProductPhoto";
+import { reworkActions, reworkWaitingFor } from "@/lib/qc/rework-actions";
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Wrench,
   AlertTriangle,
@@ -16,7 +20,6 @@ import {
   Trash2,
   X,
   ChevronRight,
-  Eye,
   Filter,
   Check,
   Calendar,
@@ -24,6 +27,7 @@ import {
 } from "lucide-react";
 import { CameraEvidenceModal } from "./CameraEvidenceModal";
 import { EvidenceViewerModal, type EvidenceItem as ViewerEvidenceItem } from "./EvidenceViewerModal";
+import { SearchSelect } from "./SearchSelect";
 
 interface ReworkOrder {
   id: string;
@@ -41,6 +45,7 @@ interface ReworkOrder {
   severity: "minor" | "major" | "critical";
   department_id: string | null;
   department_name?: string;
+  floor_name?: string | null;
   assigned_to_user_id: string | null;
   assigned_to_name?: string;
   assigned_date: string | null;
@@ -50,6 +55,8 @@ interface ReworkOrder {
   reinspection_id: string | null;
   reinspection_number?: string;
   reinspection_status?: string;
+  original_inspector_id?: string | null;
+  reinspection_inspector_id?: string | null;
   order_number: string;
   product_name: string;
   product_sku: string;
@@ -60,6 +67,8 @@ interface ReworkOrder {
 }
 
 interface RejectionRecord {
+  product_id: string;
+  piece_number?: number | null;
   id: string;
   rejection_number: string;
   inspection_id: string;
@@ -98,11 +107,17 @@ interface EvidenceItem {
 
 interface ReworkModuleProps {
   userRole?: string;
+  userId?: string;
   companyName?: string;
 }
 
-export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "Manufacturing Corp" }: ReworkModuleProps) {
+export default function ReworkModule({ userRole = "", userId = "", companyName = "Manufacturing Corp" }: ReworkModuleProps) {
+  const [assignees,setAssignees]=useState<{id:string;full_name:string}[]>([]);
+  const [assignee,setAssignee]=useState("");
+  const [assigneeError,setAssigneeError]=useState("");
   const [activeTab, setActiveTab] = useState<string>("all");
+  const [search, setSearch] = useState(""), settled = useSettled(search);
+  const [moreRework, setMoreRework] = useState(false), [moreRejections, setMoreRejections] = useState(false);
   const [reworkOrders, setReworkOrders] = useState<ReworkOrder[]>([]);
   const [rejections, setRejections] = useState<RejectionRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -121,22 +136,40 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
   const [dispositionNotes, setDispositionNotes] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [actionNotes, setActionNotes] = useState<string>("");
+  const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  useEffect(() => {
+    if (notice?.type !== "success") return;
+    const timer = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const canManage=userRole==="QA_MANAGER"||userRole==="COMPANY_ADMIN";
+  const actions=selectedRework?reworkActions({roleId:userRole,userId},selectedRework):[];
+  const can=(action:(typeof actions)[number])=>actions.includes(action);
+  useEffect(()=>{
+    if(!selectedRework?.id||!canManage)return;
+    const controller=new AbortController();
+    fetch("/api/qc/rework/assignees",{signal:controller.signal}).then(async r=>{
+      const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not load owners.");
+      setAssignees(data.people||[]);setAssigneeError("");
+    }).catch(e=>{if(!controller.signal.aborted)setAssigneeError(String(e));});
+    return()=>controller.abort();
+  },[selectedRework?.id,canManage]);
 
   useEffect(() => {
     fetchReworkOrders();
     fetchRejections();
-  }, [activeTab]);
+  }, [activeTab, settled]);
 
   const fetchReworkOrders = async () => {
     try {
       setIsLoading(true);
       const url = activeTab === "all" || activeTab === "rejections"
-        ? "/api/qc/rework"
-        : `/api/qc/rework?status=${activeTab}`;
+        ? `/api/qc/rework?${new URLSearchParams({ q: settled })}`
+        : `/api/qc/rework?${new URLSearchParams({ status: activeTab, q: settled })}`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
-        setReworkOrders(data.reworkOrders || []);
+        setReworkOrders(data.reworkOrders || []); setMoreRework(!!data.hasMore);
       }
     } catch (err) {
       console.error("Failed to load rework orders:", err);
@@ -147,10 +180,10 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
 
   const fetchRejections = async () => {
     try {
-      const res = await fetch("/api/qc/rejections");
+      const res = await fetch(`/api/qc/rejections?${new URLSearchParams({ q: settled })}`);
       if (res.ok) {
         const data = await res.json();
-        setRejections(data.rejections || []);
+        setRejections(data.rejections || []); setMoreRejections(!!data.hasMore);
       }
     } catch (err) {
       console.error("Failed to load rejections:", err);
@@ -177,6 +210,18 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
     }
   };
 
+  useEffect(()=>{
+    const query=new URLSearchParams(window.location.search),id=query.get("reworkId");
+    if(query.get("tab")==="rejections")setActiveTab("rejections");
+    if(!id||!/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(id))return;
+    const controller=new AbortController();
+    fetch("/api/qc/rework/"+id,{signal:controller.signal}).then(async r=>{
+      if(!r.ok)return;const data=await r.json();
+      if(!controller.signal.aborted){setSelectedRework(data.reworkOrder);setReworkEvents(data.events||[]);
+        setBeforeEvidence(data.evidence?.before||[]);setAfterEvidence(data.evidence?.after||[]);}
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[]);
   const handleStatusTransition = async (targetStatus: string) => {
     if (!selectedRework) return;
     setIsSubmitting(true);
@@ -186,6 +231,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: targetStatus,
+          assignedToUserId: targetStatus==="assigned"?assignee:undefined,
           actionNotes: actionNotes || `Status updated to ${targetStatus}`,
         }),
       });
@@ -195,10 +241,10 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
         await fetchReworkOrders();
       } else {
         const err = await res.json();
-        alert(err.error || "Failed to update status");
+        setNotice({ type: "error", text: err.error || "Failed to update status" });
       }
     } catch (err: any) {
-      alert(err.message || "Network error");
+      setNotice({ type: "error", text: err.message || "Network error" });
     } finally {
       setIsSubmitting(false);
     }
@@ -218,15 +264,15 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
 
       if (res.ok) {
         const data = await res.json();
-        alert(`Linked Reinspection #${data.reinspection.inspection_number} successfully launched!`);
+        setNotice({ type: "success", text: `Reinspection ${data.reinspection.inspection_number} started.` });
         await openReworkDetail(selectedRework);
         await fetchReworkOrders();
       } else {
         const err = await res.json();
-        alert(err.error || "Failed to initiate reinspection");
+        setNotice({ type: "error", text: err.error || "Failed to initiate reinspection" });
       }
     } catch (err: any) {
-      alert(err.message || "Network error");
+      setNotice({ type: "error", text: err.message || "Network error" });
     } finally {
       setIsSubmitting(false);
     }
@@ -235,7 +281,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
   const handleAuthorizeDisposition = async () => {
     if (!selectedRejection) return;
     if (!dispositionNotes.trim()) {
-      alert("Please provide justification notes for this disposition.");
+      setNotice({ type: "error", text: "Please provide justification notes for this disposition." });
       return;
     }
 
@@ -257,10 +303,10 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
         await fetchRejections();
       } else {
         const err = await res.json();
-        alert(err.error || "Failed to authorize disposition");
+        setNotice({ type: "error", text: err.error || "Failed to authorize disposition" });
       }
     } catch (err: any) {
-      alert(err.message || "Network error");
+      setNotice({ type: "error", text: err.message || "Network error" });
     } finally {
       setIsSubmitting(false);
     }
@@ -306,6 +352,18 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div
+          role={notice.type === "error" ? "alert" : "status"}
+          className={`fixed bottom-20 left-4 right-4 z-[90] flex items-start gap-2.5 border-l-4 px-4 py-3 text-sm font-semibold text-white shadow-lg sm:left-auto sm:max-w-md ${
+            notice.type === "error" ? "border-red-400 bg-red-900" : "border-emerald-400 bg-qa-navy"
+          }`}
+        >
+          {notice.type === "error" ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> : <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+          <span className="min-w-0 flex-1 break-words">{notice.text}</span>
+          <button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)} className="shrink-0"><X className="h-4 w-4" /></button>
+        </div>
+      )}
       {/* Module Title & Stats */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-200 pb-5">
         <div>
@@ -325,7 +383,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
         <div className="flex items-center gap-2">
           <div className="bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-600 shadow-sm flex items-center gap-2">
             <Shield className="w-4 h-4 text-emerald-600" />
-            <span>Role: <strong className="text-gray-900">{userRole}</strong></span>
+            <span>Role: <strong className="text-gray-900">{userRole.replaceAll("_", " ").toLowerCase()}</strong></span>
           </div>
         </div>
       </div>
@@ -362,7 +420,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
 
       {/* Tab Bar */}
       <div className="border-b border-gray-200">
-        <nav className="flex space-x-4 overflow-x-auto pb-1">
+        <nav className="flex flex-wrap gap-2 pb-2" aria-label="Filter repairs">
           {[
             { id: "all", label: "All Active Reworks" },
             { id: "assigned", label: "Assigned" },
@@ -377,7 +435,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
               onClick={() => setActiveTab(tab.id)}
               className={`py-2 px-3 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                 activeTab === tab.id
-                  ? "bg-indigo-600 text-white shadow-sm"
+                  ? "bg-qa-accent text-white shadow-sm"
                   : "text-gray-600 hover:text-gray-900 hover:bg-gray-100"
               }`}
             >
@@ -386,6 +444,9 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
           ))}
         </nav>
       </div>
+
+      <div className="toolbar"><input className="search" type="search" aria-label="Search repairs and rejections" placeholder="Search number, order, product or person" value={search} onChange={(e) => setSearch(e.target.value)}/></div>
+      {(activeTab === "rejections" ? moreRejections : moreRework) && <p className="hint">Showing the newest 300. Search to find older ones.</p>}
 
       {/* Main Content Area */}
       {activeTab === "rejections" ? (
@@ -399,7 +460,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
           </div>
 
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
+            <table data-mobile-cards className="min-w-full divide-y divide-gray-200 text-sm">
               <thead className="bg-gray-50 text-gray-600 font-medium">
                 <tr>
                   <th className="py-3 px-4 text-left">Rejection #</th>
@@ -421,15 +482,17 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                 ) : (
                   rejections.map(rej => (
                     <tr key={rej.id} className="hover:bg-gray-50/80 transition-colors">
-                      <td className="py-3 px-4 font-mono font-medium text-gray-900">{rej.rejection_number}</td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-gray-900">{rej.order_number}</div>
+                      <td data-label="Rejection #" className="py-3 px-4 font-mono font-medium text-gray-900">{rej.rejection_number}</td>
+                      <td data-label="Order & Product" className="py-3 px-4">
+                        <ProductPhoto productId={rej.product_id} name="" decorative size="sm"/><div className="font-medium text-gray-900">{rej.order_number}</div>
                         <div className="text-xs text-gray-500">{rej.product_sku} — {rej.product_name}</div>
+                        {rej.piece_number&&<Link className="text-xs text-blue-700 underline" href={`/qc/inspection/${rej.inspection_id}`}>
+                          View piece #{rej.piece_number} and defect evidence</Link>}
                       </td>
-                      <td className="py-3 px-4 font-semibold text-rose-700">{rej.quantity} pc</td>
-                      <td className="py-3 px-4">{getSeverityBadge(rej.severity)}</td>
-                      <td className="py-3 px-4 text-gray-700 max-w-xs truncate">{rej.reason}</td>
-                      <td className="py-3 px-4">
+                      <td data-label="Quantity" className="py-3 px-4 font-semibold text-rose-700">{rej.quantity} pc</td>
+                      <td data-label="Severity" className="py-3 px-4">{getSeverityBadge(rej.severity)}</td>
+                      <td data-label="Reason" className="py-3 px-4 text-gray-700 max-w-xs truncate">{rej.reason}</td>
+                      <td data-label="Disposition Status" className="py-3 px-4">
                         {rej.disposition_status === "pending_disposition" ? (
                           <span className="px-2 py-0.5 text-xs font-semibold rounded bg-amber-100 text-amber-800">
                             Pending Disposition
@@ -440,7 +503,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4">
+                      <td data-label="Actions" className="py-3 px-4">
                         {rej.disposition_status === "pending_disposition" && (userRole === "QA_MANAGER" || userRole === "COMPANY_ADMIN") && (
                           <button
                             onClick={() => {
@@ -469,7 +532,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
         /* Rework Orders Table */
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200 text-sm">
+            <table data-mobile-cards className="min-w-full divide-y divide-gray-200 text-sm">
               <thead className="bg-gray-50 text-gray-600 font-medium">
                 <tr>
                   <th className="py-3 px-4 text-left">Rework #</th>
@@ -498,26 +561,26 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                 ) : (
                   reworkOrders.map(order => (
                     <tr key={order.id} className="hover:bg-gray-50/80 transition-colors">
-                      <td className="py-3 px-4 font-mono font-semibold text-indigo-700">{order.rework_number}</td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-gray-900">{order.order_number}</div>
+                      <td data-label="Rework #" className="py-3 px-4 font-mono font-semibold text-indigo-700">{order.rework_number}</td>
+                      <td data-label="Order & Product" className="py-3 px-4">
+                        <ProductPhoto productId={order.product_id} name="" decorative size="sm"/><div className="font-medium text-gray-900">{order.order_number}</div>
                         <div className="text-xs text-gray-500">{order.product_sku} — {order.product_name}</div>
                       </td>
-                      <td className="py-3 px-4">
+                      <td data-label="Defect Category" className="py-3 px-4">
                         <div className="font-medium text-gray-900">{order.defect_category}</div>
                         <div className="text-xs text-gray-500 truncate max-w-xs">{order.defect_description}</div>
                       </td>
-                      <td className="py-3 px-4 font-semibold text-gray-800">{order.affected_quantity} pc</td>
-                      <td className="py-3 px-4">{getSeverityBadge(order.severity)}</td>
-                      <td className="py-3 px-4">
-                        <div className="text-gray-900 font-medium">{order.department_name || "Unassigned Floor"}</div>
+                      <td data-label="Affected Qty" className="py-3 px-4 font-semibold text-gray-800">{order.affected_quantity} pc</td>
+                      <td data-label="Severity" className="py-3 px-4">{getSeverityBadge(order.severity)}</td>
+                      <td data-label="Department / Assignee" className="py-3 px-4">
+                        <div className="text-gray-900 font-medium">{order.department_name || order.floor_name || "Not recorded"}</div>
                         <div className="text-xs text-gray-500 flex items-center gap-1">
                           <User className="w-3 h-3" />
                           {order.assigned_to_name || "Not assigned"}
                         </div>
                       </td>
-                      <td className="py-3 px-4">{getStatusBadge(order.rework_status)}</td>
-                      <td className="py-3 px-4 text-right">
+                      <td data-label="Status" className="py-3 px-4">{getStatusBadge(order.rework_status)}</td>
+                      <td data-label="Actions" className="py-3 px-4 text-right">
                         <button
                           onClick={() => openReworkDetail(order)}
                           className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 transition-colors inline-flex items-center gap-1"
@@ -548,7 +611,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                     {getSeverityBadge(selectedRework.severity)}
                   </div>
                   <p className="text-sm text-gray-500 mt-1">
-                    Linked to Original Inspection #{selectedRework.original_inspection_number} & Order #{selectedRework.order_number}
+                    Order {selectedRework.order_number}, piece {selectedRework.piece_number || "not given"}. Found in {selectedRework.original_inspection_number}.
                   </p>
                 </div>
                 <button
@@ -562,40 +625,133 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
               {/* Product & Defect Summary Card */}
               <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 grid grid-cols-2 gap-4 text-sm">
                 <div>
-                  <span className="text-xs text-gray-500 uppercase font-semibold">Product SKU</span>
+                  <span className="text-xs text-gray-500 font-semibold">Product</span>
                   <div className="font-semibold text-gray-900">{selectedRework.product_sku}</div>
                   <div className="text-xs text-gray-600">{selectedRework.product_name}</div>
                 </div>
                 <div>
-                  <span className="text-xs text-gray-500 uppercase font-semibold">Defect Category</span>
+                  <span className="text-xs text-gray-500 font-semibold">What is wrong</span>
                   <div className="font-semibold text-rose-700">{selectedRework.defect_category}</div>
                   <div className="text-xs text-gray-600">{selectedRework.defect_description}</div>
                 </div>
                 <div>
-                  <span className="text-xs text-gray-500 uppercase font-semibold">Responsible Department</span>
-                  <div className="text-gray-800 font-medium">{selectedRework.department_name || "Factory Floor"}</div>
+                  <span className="text-xs text-gray-500 font-semibold">Where</span>
+                  <div className="text-gray-800 font-medium">{selectedRework.department_name || selectedRework.floor_name || "Not recorded"}</div>
                 </div>
                 <div>
-                  <span className="text-xs text-gray-500 uppercase font-semibold">Assigned Craftsman</span>
+                  <span className="text-xs text-gray-500 font-semibold">Who repairs it</span>
                   <div className="text-gray-800 font-medium">{selectedRework.assigned_to_name || "Unassigned"}</div>
+                </div>
+              </div>
+
+              {/* Status Action Controls */}
+              <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+                <h4 className="text-sm font-bold text-gray-900">Next step</h4>
+                {!isDetailLoading && !actions.some((a) => a !== "photo") && <p className="hint">{reworkWaitingFor(selectedRework)}</p>}
+
+                <div className="flex flex-wrap gap-2">
+                  {/* Supervisor/Assigned User transitions */}
+                  {can("assign") && (
+                    <div className="w-full space-y-2">
+                    <SearchSelect label="Rework owner" value={assignee} onChange={setAssignee}
+                      options={assignees.map(p=>({value:p.id,label:p.full_name}))}/>
+                    {assigneeError&&<p role="alert" className="text-red-700">{assigneeError}</p>}
+                    <button
+                      disabled={isSubmitting||!assignee}
+                      onClick={() => handleStatusTransition("assigned")}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
+                    >
+                      {selectedRework.rework_status === "assigned" ? "Assign to someone else" : "Assign repair"}
+                    </button>
+                    </div>
+                  )}
+
+                  {can("start") && selectedRework.rework_status !== "reinspection_failed" && (
+                    <button
+                      disabled={isSubmitting}
+                      onClick={() => handleStatusTransition("in_progress")}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-qa-accent hover:bg-qa-navy text-white"
+                    >
+                      Start repair
+                    </button>
+                  )}
+
+                  {can("complete") && (
+                    <button
+                      disabled={isSubmitting}
+                      onClick={() => handleStatusTransition("completed")}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-600 hover:bg-teal-700 text-white"
+                    >
+                      Repair finished
+                    </button>
+                  )}
+                  {can("start") && selectedRework.rework_status === "reinspection_failed" && <button disabled={isSubmitting}
+                    onClick={()=>handleStatusTransition("in_progress")} className="border bg-white px-3 py-2">
+                    Repair again
+                  </button>}
+
+                  {can("request_reinspection") && (
+                    <button
+                      disabled={isSubmitting}
+                      onClick={() => handleStatusTransition("awaiting_reinspection")}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-purple-600 hover:bg-purple-700 text-white"
+                    >
+                      Ask for a new check
+                    </button>
+                  )}
+
+                  {/* QC Inspector / Manager Reinspection Launch */}
+                  {can("open_reinspection") && <Link className="btn is-primary" href={`/qc/inspection/${selectedRework.reinspection_id}`}>Open reinspection</Link>}
+                  {can("reinspect") && (
+                    <button
+                      disabled={isSubmitting}
+                      onClick={handleInitiateReinspection}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-qa-navy hover:bg-black text-white flex items-center gap-1 shadow-sm"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Start reinspection
+                    </button>
+                  )}
+
+                  {/* Close button once reinspection passed */}
+                  {can("close") && (
+                    <button
+                      disabled={isSubmitting}
+                      onClick={() => handleStatusTransition("closed")}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-900 hover:bg-black text-white"
+                    >
+                      Close repair
+                    </button>
+                  )}
+                </div>
+
+                <div className="mt-2" hidden={!actions.some((a) => !["photo", "open_reinspection"].includes(a))}>
+                  <label className="text-xs text-gray-500 font-medium">Note (optional)</label>
+                  <input
+                    type="text"
+                    value={actionNotes}
+                    onChange={(e) => setActionNotes(e.target.value)}
+                    placeholder="What was done, or what still needs doing"
+                    className="mt-1 w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                  />
                 </div>
               </div>
 
               {/* BEFORE & AFTER PHOTOGRAPHIC EVIDENCE (PRD 10.3 Mandate) */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
                     <Camera className="w-4 h-4 text-indigo-600" />
-                    Photographic Evidence (Before & After Rework)
+                    Before and after the repair
                   </h3>
 
-                  {(userRole === "QA_INSPECTOR" || userRole === "QA_MANAGER" || userRole === "PRODUCTION_SUPERVISOR") && (
+                  {can("photo") && (
                     <button
                       onClick={() => setIsCameraOpen(true)}
-                      className="px-2.5 py-1 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-colors"
+                      className="px-2.5 py-1 text-xs font-semibold bg-qa-accent hover:bg-qa-navy text-white rounded-lg shadow-sm flex items-center gap-1.5 transition-colors"
                     >
                       <Camera className="w-3.5 h-3.5" />
-                      Capture After-Rework Photo
+                      Add after-repair photo
                     </button>
                   )}
                 </div>
@@ -604,150 +760,38 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                   {/* Before Rework (Original Inspection Defect Photo) */}
                   <div className="bg-amber-50/50 rounded-xl border border-amber-200 p-3 space-y-2">
                     <div className="flex items-center justify-between text-xs font-semibold text-amber-900">
-                      <span>BEFORE REWORK (Original Defect)</span>
-                      <span className="bg-amber-200/80 px-1.5 py-0.5 rounded text-[10px]">Immutable</span>
+                      <span>Before</span>
                     </div>
 
                     {beforeEvidence.length === 0 ? (
                       <div className="h-32 flex flex-col items-center justify-center border-2 border-dashed border-amber-200 rounded-lg text-gray-400 text-xs">
                         <FileText className="w-6 h-6 mb-1 text-amber-300" />
-                        No initial photo linked to defect
+                        {isDetailLoading ? "Loading photos…" : "No photo of the original defect"}
                       </div>
                     ) : (
-                      <div className="space-y-2">
-                        {beforeEvidence.map(ev => (
-                          <div
-                            key={ev.id}
-                            onClick={() => setSelectedViewerEvidence(ev as any)}
-                            className="bg-white rounded-lg border border-amber-200 p-2 cursor-pointer hover:shadow-md transition-shadow flex items-center justify-between"
-                          >
-                            <div className="text-xs truncate max-w-[200px]">
-                              <div className="font-semibold text-gray-800">{ev.file_name}</div>
-                              <div className="text-[10px] text-gray-500 font-mono">
-                                SHA: {ev.sha256_watermarked.substring(0, 12)}...
-                              </div>
-                            </div>
-                            <Eye className="w-4 h-4 text-amber-700" />
-                          </div>
-                        ))}
-                      </div>
+                      <ul className="photo-grid">{beforeEvidence.map((ev) => <li key={ev.id}><button type="button" onClick={() => setSelectedViewerEvidence(ev as any)}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/api/qc/evidence/${ev.id}/view?variant=watermarked`} alt="The defect" loading="lazy"/></button></li>)}</ul>
                     )}
                   </div>
 
                   {/* After Rework (Post-Correction Photo) */}
                   <div className="bg-emerald-50/50 rounded-xl border border-emerald-200 p-3 space-y-2">
                     <div className="flex items-center justify-between text-xs font-semibold text-emerald-900">
-                      <span>AFTER REWORK (Verified Fix)</span>
-                      <span className="bg-emerald-200/80 px-1.5 py-0.5 rounded text-[10px]">M5 Watermarked</span>
+                      <span>After</span>
                     </div>
 
                     {afterEvidence.length === 0 ? (
                       <div className="h-32 flex flex-col items-center justify-center border-2 border-dashed border-emerald-200 rounded-lg text-gray-400 text-xs">
                         <RotateCcw className="w-6 h-6 mb-1 text-emerald-300" />
-                        Awaiting post-rework camera capture
+                        No photo of the repair yet
                       </div>
                     ) : (
-                      <div className="space-y-2">
-                        {afterEvidence.map(ev => (
-                          <div
-                            key={ev.id}
-                            onClick={() => setSelectedViewerEvidence(ev as any)}
-                            className="bg-white rounded-lg border border-emerald-200 p-2 cursor-pointer hover:shadow-md transition-shadow flex items-center justify-between"
-                          >
-                            <div className="text-xs truncate max-w-[200px]">
-                              <div className="font-semibold text-gray-800">{ev.file_name}</div>
-                              <div className="text-[10px] text-emerald-700 font-mono">
-                                SHA: {ev.sha256_watermarked.substring(0, 12)}...
-                              </div>
-                            </div>
-                            <Eye className="w-4 h-4 text-emerald-700" />
-                          </div>
-                        ))}
-                      </div>
+                      <ul className="photo-grid">{afterEvidence.map((ev) => <li key={ev.id}><button type="button" onClick={() => setSelectedViewerEvidence(ev as any)}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={`/api/qc/evidence/${ev.id}/view?variant=watermarked`} alt="After the repair" loading="lazy"/></button></li>)}</ul>
                     )}
                   </div>
-                </div>
-              </div>
-
-              {/* Status Action Controls */}
-              <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
-                <h4 className="text-xs font-bold text-gray-500 uppercase">Workflow Actions & Transitions</h4>
-
-                <div className="flex flex-wrap gap-2">
-                  {/* Supervisor/Assigned User transitions */}
-                  {selectedRework.rework_status === "open" && (
-                    <button
-                      disabled={isSubmitting}
-                      onClick={() => handleStatusTransition("assigned")}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
-                    >
-                      Assign Craftsman
-                    </button>
-                  )}
-
-                  {(selectedRework.rework_status === "open" || selectedRework.rework_status === "assigned") && (
-                    <button
-                      disabled={isSubmitting}
-                      onClick={() => handleStatusTransition("in_progress")}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white"
-                    >
-                      Start Rework (In Progress)
-                    </button>
-                  )}
-
-                  {selectedRework.rework_status === "in_progress" && (
-                    <button
-                      disabled={isSubmitting}
-                      onClick={() => handleStatusTransition("completed")}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-600 hover:bg-teal-700 text-white"
-                    >
-                      Mark Rework Completed
-                    </button>
-                  )}
-
-                  {selectedRework.rework_status === "completed" && (
-                    <button
-                      disabled={isSubmitting}
-                      onClick={() => handleStatusTransition("awaiting_reinspection")}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-purple-600 hover:bg-purple-700 text-white"
-                    >
-                      Request Reinspection
-                    </button>
-                  )}
-
-                  {/* QC Inspector / Manager Reinspection Launch */}
-                  {(selectedRework.rework_status === "awaiting_reinspection" || selectedRework.rework_status === "completed") && (
-                    <button
-                      disabled={isSubmitting}
-                      onClick={handleInitiateReinspection}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 shadow-sm"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Initiate QC Reinspection Protocol
-                    </button>
-                  )}
-
-                  {/* Close button once reinspection passed */}
-                  {selectedRework.rework_status === "reinspection_passed" && (userRole === "QA_MANAGER" || userRole === "COMPANY_ADMIN") && (
-                    <button
-                      disabled={isSubmitting}
-                      onClick={() => handleStatusTransition("closed")}
-                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gray-900 hover:bg-black text-white"
-                    >
-                      Close Rework Order
-                    </button>
-                  )}
-                </div>
-
-                <div className="mt-2">
-                  <label className="text-xs text-gray-500 font-medium">Action Notes / Completion Remarks</label>
-                  <input
-                    type="text"
-                    value={actionNotes}
-                    onChange={(e) => setActionNotes(e.target.value)}
-                    placeholder="Provide details for this state transition..."
-                    className="mt-1 w-full text-xs px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-                  />
                 </div>
               </div>
 
@@ -755,16 +799,16 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
               <div className="space-y-3">
                 <h4 className="text-xs font-bold text-gray-500 uppercase flex items-center gap-2">
                   <Clock className="w-3.5 h-3.5 text-gray-400" />
-                  Append-Only Event History (Non-Repudiation)
+                  History
                 </h4>
 
                 <div className="bg-gray-50 rounded-xl border border-gray-200 p-4 space-y-3 max-h-48 overflow-y-auto">
                   {reworkEvents.length === 0 ? (
-                    <div className="text-xs text-gray-400">No events logged yet.</div>
+                    <div className="text-xs text-gray-400">{isDetailLoading ? "Loading history…" : "No events logged yet."}</div>
                   ) : (
                     reworkEvents.map(evt => (
                       <div key={evt.id} className="flex items-start gap-3 text-xs">
-                        <div className="w-2 h-2 rounded-full bg-indigo-600 mt-1.5 flex-shrink-0" />
+                        <div className="w-2 h-2 rounded-full bg-qa-accent mt-1.5 flex-shrink-0" />
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="font-semibold text-gray-800 capitalize">{evt.action.replace(/_/g, " ")}</span>
@@ -773,7 +817,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                             </span>
                           </div>
                           <div className="text-gray-600 mt-0.5">{evt.notes}</div>
-                          <div className="text-[10px] text-gray-400">Actor: {evt.actor_name || "System"}</div>
+                          <div className="text-[10px] text-gray-400">By {evt.actor_name || "System"}</div>
                         </div>
                       </div>
                     ))
@@ -788,7 +832,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
                 onClick={() => setSelectedRework(null)}
                 className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg"
               >
-                Close Drawer
+                Close
               </button>
             </div>
           </div>
@@ -809,6 +853,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
           inspectionNumber={selectedRework.original_inspection_number}
           inspectorName={userRole}
           defectId={selectedRework.defect_id}
+          pieceNumber={selectedRework.piece_number}
           defectCode={selectedRework.defect_category}
           reworkOrderId={selectedRework.id}
           evidenceType="rework_after"
@@ -818,9 +863,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
               await openReworkDetail(selectedRework);
             }
           }}
-          showToast={(_type, text) => {
-            alert(text);
-          }}
+          showToast={(type, text) => setNotice({ type: type === "error" ? "error" : "success", text })}
         />
       )}
 
@@ -853,6 +896,7 @@ export default function ReworkModule({ userRole = "QA_MANAGER", companyName = "M
             <div className="text-sm text-gray-600 space-y-1">
               <div><strong>Rejection #:</strong> {selectedRejection.rejection_number}</div>
               <div><strong>Order / SKU:</strong> {selectedRejection.order_number} ({selectedRejection.product_sku})</div>
+              <div><strong>Piece:</strong> {selectedRejection.piece_number ?? "See inspection"}</div>
               <div><strong>Blocked Quantity:</strong> {selectedRejection.quantity} pc</div>
               <div><strong>Reason:</strong> {selectedRejection.reason}</div>
             </div>

@@ -274,8 +274,8 @@ async function runM6Tests() {
     let afterEvidenceId: string;
 
     await withTenantContext({ tenantId: tenantAId, userId: inspectorId }, async (tClient) => {
-      // 4.1 Before-Rework photo (captured during original inspection for defect)
-      const fakeRawBefore = Buffer.from("RAW_DEFECT_PHOTO_BEFORE_REWORK_DATA_M6");
+      // 4.1 Before-Rework photo (valid 1x1 PNG — BUG-004 enforces real image decoding server-side)
+      const validPngBefore = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
       const storedBefore = await processAndSaveEvidence({
         tenantId: tenantAId,
         inspectionId,
@@ -284,9 +284,9 @@ async function runM6Tests() {
         pieceNumber: 4,
         defectId: defectReworkId,
         evidenceType: "defect_photo",
-        originalImageBase64: fakeRawBefore.toString("base64"),
-        watermarkedImageBase64: fakeRawBefore.toString("base64"),
-        fileName: "defect_bevel_bubble.jpg",
+        originalImageBase64: validPngBefore,
+        watermarkedImageBase64: validPngBefore,
+        fileName: "defect_bevel_bubble.png",
         deviceCapturedAt: new Date().toISOString(),
         createdBy: inspectorId,
         companyName: "Nordic Craft M6",
@@ -321,8 +321,8 @@ async function runM6Tests() {
       beforeEvidenceId = beforeIns.rows[0].id;
       console.log("  [PASS] Before-Rework photo linked to defect & original inspection");
 
-      // 4.2 After-Rework photo (captured via camera after completion, linked to rework order)
-      const fakeRawAfter = Buffer.from("RAW_PHOTO_AFTER_REWORK_VERIFICATION_M6");
+      // 4.2 After-Rework photo (valid 1x1 PNG — BUG-004 enforces real image decoding server-side)
+      const validPngAfter = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       const storedAfter = await processAndSaveEvidence({
         tenantId: tenantAId,
         inspectionId,
@@ -331,9 +331,9 @@ async function runM6Tests() {
         pieceNumber: 4,
         defectId: defectReworkId,
         evidenceType: "rework_after",
-        originalImageBase64: fakeRawAfter.toString("base64"),
-        watermarkedImageBase64: fakeRawAfter.toString("base64"),
-        fileName: "after_rework_bevel_smooth.jpg",
+        originalImageBase64: validPngAfter,
+        watermarkedImageBase64: validPngAfter,
+        fileName: "after_rework_bevel_smooth.png",
         deviceCapturedAt: new Date().toISOString(),
         createdBy: inspectorId,
         companyName: "Nordic Craft M6",

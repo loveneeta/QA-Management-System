@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { adminPool } from "@/db";
-import { hashPassword } from "@/lib/auth/password";
+import { hashPassword, passwordProblem } from "@/lib/auth/password";
 import { createPasswordResetToken, verifyAndConsumeResetToken } from "@/lib/auth/password-reset";
 import { revokeAllUserSessions } from "@/lib/auth/session";
-import { checkRateLimit } from "@/lib/auth/rate-limit";
+import { rateLimiter } from "@/lib/security/rateLimiter";
+import { sendMail, smtpConfig } from "@/lib/alerts/smtp";
 import { recordAuditEvent } from "@/lib/audit";
 
 const requestResetSchema = z.object({
@@ -13,12 +14,12 @@ const requestResetSchema = z.object({
 
 const confirmResetSchema = z.object({
   token: z.string().length(64),
-  newPassword: z.string().min(8),
+  newPassword: z.string().min(8).max(200),
 });
 
 // Request password reset token
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
   let body: unknown;
   try {
     body = await req.json();
@@ -35,6 +36,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { token, newPassword } = parsed.data;
+    const problem = passwordProblem(newPassword);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
     const userId = await verifyAndConsumeResetToken(token);
 
     if (!userId) {
@@ -72,8 +75,8 @@ export async function POST(req: NextRequest) {
   const { email } = parsed.data;
 
   // Rate limit
-  const rateLimitKey = `reset:${ip}:${email.toLowerCase()}`;
-  const rateLimit = checkRateLimit(rateLimitKey, 3, 300);
+  const rateLimitKey = `reset:${email.toLowerCase()}`;
+  const rateLimit = await rateLimiter.check(rateLimitKey, { windowMs: 5 * 60 * 1000, max: 3 });
   if (!rateLimit.allowed) {
     return NextResponse.json({ error: "Too many reset requests. Please wait." }, { status: 429 });
   }
@@ -96,11 +99,19 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // Sent after the answer is decided, and never awaited: neither text nor timing says whether the account exists.
+  const mail = smtpConfig(), site = process.env.APP_BASE_URL;
+  if (generatedToken && mail && site) void sendMail(mail, {
+    to: email, subject: "Reset your password",
+    text: `Open this link within one hour to choose a new password:\n\n${new URL("/reset-password", site)}#${generatedToken}\n\nIf you did not ask for this, ignore this message.`,
+  }).catch((error) => console.error("Password reset email not sent:", error instanceof Error ? error.message : error));
+
   // Anti-enumeration: Always return 200 with standard response regardless of user existence
   return NextResponse.json({
     success: true,
+    emailReady: Boolean(mail && site),
     message: "If an active account exists for that email, a password reset link has been dispatched.",
     // In local development, return token for testing convenience
-    ...(process.env.APP_ENV === "development" && generatedToken ? { devToken: generatedToken } : {}),
+    ...(process.env.APP_ENV === "development" && process.env.NODE_ENV !== "production" && generatedToken ? { devToken: generatedToken } : {}),
   });
 }

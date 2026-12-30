@@ -2,6 +2,9 @@ import { adminPool } from "../src/db";
 import { hashPassword } from "../src/lib/auth/password";
 
 export async function seedSeniorStaging() {
+  if (process.env.QA_CI_FRESH_DATABASE === "true" && process.env.CI !== "true") {
+    throw new Error("Fresh CI fixture mode is only available in CI.");
+  }
   console.log("=========================================================================");
   console.log("  SEEDING SENIOR MANAGEMENT STAGING ENVIRONMENT & COMPLETE QA WORKFLOWS");
   console.log("=========================================================================\n");
@@ -245,7 +248,7 @@ export async function seedSeniorStaging() {
     const ord1Id = ord1Res.rows[0].id;
 
     // Clean up existing items on this demo order to ensure idempotency
-    await client.query(`DELETE FROM production_order_items WHERE order_id = $1`, [ord1Id]);
+    if (process.env.QA_CI_FRESH_DATABASE !== "true") await client.query(`DELETE FROM production_order_items WHERE order_id = $1`, [ord1Id]);
     const item1Res = await client.query(`
       INSERT INTO production_order_items (
         tenant_id, order_id, product_id, ordered_quantity, batch_number, status
@@ -269,7 +272,7 @@ export async function seedSeniorStaging() {
     `, [tenantId, cust2Id]);
     const ord2Id = ord2Res.rows[0].id;
 
-    await client.query(`DELETE FROM production_order_items WHERE order_id = $1`, [ord2Id]);
+    if (process.env.QA_CI_FRESH_DATABASE !== "true") await client.query(`DELETE FROM production_order_items WHERE order_id = $1`, [ord2Id]);
     const item2Res = await client.query(`
       INSERT INTO production_order_items (
         tenant_id, order_id, product_id, ordered_quantity, batch_number, status
@@ -342,7 +345,7 @@ export async function seedSeniorStaging() {
     const cmpInspId = cmpInspRes.rows[0].id;
 
     // Defect on Component QC (with CAD coordinates)
-    await client.query(`DELETE FROM qc_defects WHERE inspection_id = $1`, [cmpInspId]);
+    if (process.env.QA_CI_FRESH_DATABASE !== "true") await client.query(`DELETE FROM qc_defects WHERE inspection_id = $1`, [cmpInspId]);
     const def1Res = await client.query(`
       INSERT INTO qc_defects (
         tenant_id, inspection_id, piece_number, defect_code, defect_category, severity,
@@ -446,7 +449,7 @@ export async function seedSeniorStaging() {
     const finInspId = finInspRes.rows[0].id;
 
     // 11. Defect on Final QC
-    await client.query(`DELETE FROM qc_defects WHERE inspection_id = $1`, [finInspId]);
+    if (process.env.QA_CI_FRESH_DATABASE !== "true") await client.query(`DELETE FROM qc_defects WHERE inspection_id = $1`, [finInspId]);
     await client.query(`
       INSERT INTO qc_defects (
         tenant_id, inspection_id, piece_number, defect_code, defect_category, severity,

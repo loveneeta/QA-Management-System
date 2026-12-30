@@ -4,6 +4,7 @@ export type RoleId =
   | "QA_MANAGER"
   | "QA_INSPECTOR"
   | "PRODUCTION_SUPERVISOR"
+  | "PRODUCTION_STAFF"
   | "EMPLOYEE_REPORTER"
   | "AUDITOR"
   | "INTEGRATION_SERVICE";
@@ -31,6 +32,9 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: "Company Admin",
     description: "Tenant administrator managing tenant users, memberships, floor hierarchy, products, orders, and settings.",
     permissions: [
+      "iso:read",
+      "iso:manage",
+      "training:read_own",
       "company:manage_users",
       "company:manage_settings",
       "company:view_all",
@@ -39,7 +43,13 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "products:manage",
       "products:read",
       "orders:manage",
+      "orders:end",
+      "production:log",
+      "tools:manage",
+      "buyer:manage",
       "orders:read",
+      "customers:manage",
+      "customers:read",
       "cad:manage",
       "cad:read",
       "audit:read_tenant",
@@ -63,6 +73,9 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: "QA Manager",
     description: "Manages QC templates, reviews inspections, oversees rework/rejections, analytics, and CAPA.",
     permissions: [
+      "iso:read",
+      "iso:manage",
+      "training:read_own",
       "qc:create",
       "qc:read_all",
       "qc:update_all",
@@ -71,6 +84,10 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
       "products:manage",
       "products:read",
       "orders:read",
+      "production:log",
+      "tools:manage",
+      "buyer:manage",
+      "customers:read",
       "cad:manage",
       "cad:read",
       "rework:manage",
@@ -94,6 +111,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: "QA Inspector",
     description: "Performs assigned inspections, tests, live camera evidence capture, recommends rework/rejection.",
     permissions: [
+      "training:read_own",
       "qc:create_assigned",
       "qc:read_assigned",
       "qc:update_assigned",
@@ -111,22 +129,32 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: "Production Supervisor",
     description: "Views assigned floor/line QC results, responds to rework orders, updates rework status.",
     permissions: [
+      "training:read_own",
       "qc:read_assigned",
       "rework:update_assigned",
       "production:view_clearance",
       "products:read",
       "orders:manage",
+      "production:log",
       "orders:read",
+      "customers:read",
       "cad:read",
       "dispatch:ship",
       "dispatch:read",
     ],
+  },
+  PRODUCTION_STAFF: {
+    id: "PRODUCTION_STAFF",
+    name: "Production Staff",
+    description: "Does the repairs assigned to them, photographs the finished work, and reports problems. Sees nothing else.",
+    permissions: ["rework:update_assigned", "complaint:create", "complaint:read_own", "training:read_own"],
   },
   EMPLOYEE_REPORTER: {
     id: "EMPLOYEE_REPORTER",
     name: "Employee Reporter",
     description: "Submits floor complaints and quality issues; views own reported statuses.",
     permissions: [
+      "training:read_own",
       "complaint:create",
       "complaint:read_own",
     ],
@@ -136,11 +164,14 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: "Auditor / Read Only",
     description: "Read-only access to approved inspections, reports, and append-only audit trail.",
     permissions: [
+      "iso:read",
+      "training:read_own",
       "audit:read_tenant",
       "reports:read_all",
       "qc:read_all",
       "products:read",
       "orders:read",
+      "customers:read",
       "cad:read",
       "dispatch:read",
     ],
@@ -159,6 +190,9 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     ],
   },
 };
+
+/** Roles that belong to software or the platform, never to a person on the team. */
+export const NOT_FOR_PEOPLE: string[] = ["INTEGRATION_SERVICE"];
 
 export function hasPermission(roleId: string, requiredPermission: string): boolean {
   const role = ROLE_DEFINITIONS[roleId as RoleId];

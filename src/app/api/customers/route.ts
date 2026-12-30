@@ -23,6 +23,9 @@ export async function GET(req: NextRequest) {
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
+  if (!session.user.isSuperAdmin && !hasPermission(session.user.roleId, "customers:read")) {
+    return NextResponse.json({ error: "Your role cannot view customers." }, { status: 403 });
+  }
 
   const customers = await withTenantContext(
     {
@@ -59,7 +62,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
   }
 
-  if (!hasPermission(session.user.roleId, "orders:manage") && !session.user.isSuperAdmin) {
+  if (!hasPermission(session.user.roleId, "customers:manage") && !session.user.isSuperAdmin) {
     return NextResponse.json({ error: "Forbidden: Insufficient privileges." }, { status: 403 });
   }
 
@@ -92,7 +95,13 @@ export async function POST(req: NextRequest) {
       );
       return res.rows[0];
     }
-  );
+  ).catch((error: { code?: string; constraint?: string }) => {
+    if (error.code === "23505" && error.constraint === "uq_customers_tenant_code") return null;
+    throw error;
+  });
+  if (!newCustomer) {
+    return NextResponse.json({ error: "A customer with this code already exists." }, { status: 409 });
+  }
 
   await recordAuditEvent({
     tenantId: session.user.tenantId,

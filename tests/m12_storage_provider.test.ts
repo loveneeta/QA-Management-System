@@ -296,9 +296,9 @@ async function runM12StorageTests() {
     // TEST 5: Failed Upload Rollback (Atomic Cleanup)
     // -----------------------------------------------------------------
     console.log("\n--- 5. Testing Failed Upload Rollback & Cleanup ---");
-    // Create an image base64
-    const sampleBase64 = Buffer.from("SIMULATED_ORIGINAL_JPEG_PAYLOAD").toString("base64");
-    const dataUri = `data:image/jpeg;base64,${sampleBase64}`;
+    // Create a valid 1x1 PNG image base64 (BUG-004 enforces real image decoding server-side)
+    const sampleBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const dataUri = `data:image/png;base64,${sampleBase64}`;
 
     // Normal successful dual-save
     const result = await processAndSaveEvidence({

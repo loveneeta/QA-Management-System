@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession, revokeSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { getSession, revokeSession, sessionDigest, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { recordAuditEvent } from "@/lib/audit";
 
 export async function POST(req: NextRequest) {
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
         actorRole: session.user.roleId,
         action: "AUTH_LOGOUT",
         entityType: "session",
-        entityId: sessionId,
+        entityId: sessionDigest(sessionId),
         ipAddress: ip,
       });
     }

@@ -1,15 +1,43 @@
 "use client";
+import { ExcelImport } from "@/components/ExcelImport";
+import { ProductImportDialog } from "@/components/ProductImportDialog";
+import { SetupGuide } from "@/components/SetupGuide";
+import { TaskHome } from "@/components/TaskHome";
+import { homeTasks, type AssignedWork } from "@/lib/operations/home-tasks";
+import { ProductDrawings } from "./ProductDrawings";
+import { OrderEditor } from "@/components/OrderEditor";
+import { RecordForm, sendJson } from "@/components/RecordForm";
+import { ProductEditor } from "@/components/ProductEditor";
+import { orderLabel } from "@/lib/orders/status-labels";
+import { ResetLinkButton } from "@/components/ResetLinkButton";
+import { InspectorPicker } from "@/components/InspectorPicker";
+import { AlertSettings } from "@/components/AlertSettings";
+import { CompanyLogoPanel } from "@/components/CompanyLogo";
+import { ProductPhoto } from "./ProductPhoto";
+import { openRecord, useOpenNew } from "@/lib/use-open-new";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { InlineQCModule } from "./InlineQCModule";
-import { MidlineQCModule } from "./MidlineQCModule";
+import { WorkspaceFrame } from "./WorkspaceFrame";
+import { RoutingFields, emptyRouting, type RoutingFieldsValue } from "./RoutingFields";
+import { stageTaskRoles } from "@/lib/manufacturing";
+const needsPolishing=(routing:RoutingFieldsValue)=>routing.sourcing==="in_house"||
+  (routing.sourcing==="outsource"&&routing.finishInHouse);
+import { canOpenWorkspace } from "@/lib/auth/workspace-access";
+import { hasPermission } from "@/lib/auth/roles";
+import { SearchSelect } from "./SearchSelect";
+import { findLines, findProducts, lineLabel } from "@/lib/pickers";
+import { LOTS_FROM, SUGGESTED_LOT } from "@/lib/orders/lots";
+import { FloorManager } from "./FloorManager";
+import Link from "next/link";
+import { LineQC } from "./LineQC";
 import ReworkModule from "./ReworkModule";
 import { FinalQCModule } from "./FinalQCModule";
 import { ReportingModule } from "./ReportingModule";
 import { LaunchCenterModule } from "./LaunchCenterModule";
-import { Rocket } from "lucide-react";
+import { StageBarChart, StatusDonutChart, TrendAreaChart, type StageMetricItem } from "./QualityCharts";
 import { BarChart3 } from "lucide-react";
+import { Rocket } from "lucide-react";
 import { Truck } from "lucide-react";
 import {
   ShieldCheck,
@@ -69,6 +97,7 @@ interface TenantItem {
   tenant_name: string;
   tenant_code: string;
   role_id: string;
+  logo_url?: string | null;
 }
 
 interface FloorItem {
@@ -94,6 +123,7 @@ interface CompanyDetails {
   phone: string | null;
   email: string | null;
   storage_allocation_mb: number;
+  storage_used_bytes?: number;
   member_count: number;
   floor_count: number;
   department_count: number;
@@ -133,6 +163,7 @@ interface ProductItem {
   height_mm: number | null;
   tolerance_mm: number | string | null;
   status: string;
+  weight_kg?: number | string | null;
   category_id: string | null;
   category_name: string | null;
   category_code: string | null;
@@ -149,20 +180,6 @@ interface ProductItem {
   created_at: string;
 }
 
-interface DrawingItem {
-  id: string;
-  drawing_number: string;
-  title: string;
-  version: string;
-  file_url: string;
-  file_name: string;
-  file_size_bytes: number;
-  mime_type: string;
-  sha256_checksum: string;
-  is_current: boolean;
-  metadata?: Record<string, unknown>;
-  created_at: string;
-}
 
 interface CategoryItem {
   id: string;
@@ -179,9 +196,11 @@ interface CustomerItem {
   contact_email: string | null;
   phone: string | null;
   order_count: number;
+  status?: string;
 }
 
 interface OrderItem {
+  sales_order_number?: string | null;
   id: string;
   order_number: string;
   order_date: string;
@@ -202,6 +221,7 @@ interface OrderItem {
     orderedQuantity: number;
     batchNumber: string | null;
     status: string;
+    stageTasks?: { id:string; stage:string; plannedDate:string; assignedTo:string; delayReason:string|null }[];
   }[];
   created_at: string;
 }
@@ -215,16 +235,34 @@ export function DashboardShell({
   const [activeTab, setActiveTab] = useState<"overview" | "team" | "company" | "floors" | "products" | "orders" | "inline_qc" | "midline_qc" | "rework" | "final_qc" | "reports" | "launch">(initialTab);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
-  const [floors, setFloors] = useState<FloorItem[]>([]);
+  const [showImport, setShowImport] = useState(false);
+  const [allFloors, setFloors] = useState<FloorItem[]>([]);
+  // A floor that is switched off stays on old records but cannot be chosen any more.
+  const floors = useMemo(() => allFloors.filter((f) => f.status !== "inactive"), [allFloors]);
   const [company, setCompany] = useState<CompanyDetails | null>(null);
   const [teamMembers, setTeamMembers] = useState<UserMember[]>([]);
   const [availableRoles, setAvailableRoles] = useState<RoleDefinitionItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const [categoryOpen, setCategoryOpen] = useState<CategoryItem | null>(null);
+  const [productTotal, setProductTotal] = useState(0);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [categoryName, setCategoryName] = useState("");
+  const [categoryCode, setCategoryCode] = useState("");
+  const [categoryError, setCategoryError] = useState("");
+  const [savingCategory, setSavingCategory] = useState(false);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [showAddCustomer, setShowAddCustomer] = useState(false);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [customerError, setCustomerError] = useState("");
   const [orders, setOrders] = useState<OrderItem[]>([]);
+  const [orderOpen, setOrderOpen] = useState<string | null>(null);
+  const [productOpen, setProductOpen] = useState<ProductItem | null>(null);
+  const [orderTotal, setOrderTotal] = useState(0);
+  const [orderCounts, setOrderCounts] = useState<Record<string, number>>({});
+  const [loadingList, setLoadingList] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switchingTenant, setSwitchingTenant] = useState(false);
 
   // Toast
@@ -254,10 +292,12 @@ export function DashboardShell({
   const [addingDept, setAddingDept] = useState(false);
 
   // Invite User Modal
+  const [givenPassword, setGivenPassword] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteFullName, setInviteFullName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
-  const [invitePassword, setInvitePassword] = useState("Inspect2026!");
+  const [invitePhone, setInvitePhone] = useState("");
+  const [invitePassword, setInvitePassword] = useState("");
   const [inviteRoleId, setInviteRoleId] = useState("QA_INSPECTOR");
   const [inviteFloorIds, setInviteFloorIds] = useState<string[]>([]);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -266,9 +306,10 @@ export function DashboardShell({
   // Edit User Modal
   const [editingUser, setEditingUser] = useState<UserMember | null>(null);
   const [editRoleId, setEditRoleId] = useState("");
-  const [editStatus, setEditStatus] = useState<"active" | "suspended" | "disabled">("active");
+  const [editStatus, setEditStatus] = useState<"active" | "suspended" | "inactive">("active");
   const [editFloorIds, setEditFloorIds] = useState<string[]>([]);
   const [savingUser, setSavingUser] = useState(false);
+  const [editUserError, setEditUserError] = useState("");
 
   // Company Profile Form
   const [companyName, setCompanyName] = useState("");
@@ -283,42 +324,94 @@ export function DashboardShell({
   const [newProdSku, setNewProdSku] = useState("");
   const [newProdName, setNewProdName] = useState("");
   const [newProdCatId, setNewProdCatId] = useState("");
-  const [newProdMaterial, setNewProdMaterial] = useState("Solid Teak Wood");
-  const [newProdFinish, setNewProdFinish] = useState("Natural Matte Polyurethane");
-  const [newProdLength, setNewProdLength] = useState<number>(2000);
-  const [newProdWidth, setNewProdWidth] = useState<number>(1000);
-  const [newProdHeight, setNewProdHeight] = useState<number>(760);
-  const [newProdTolerance, setNewProdTolerance] = useState<number>(2.0);
+  const [newProdMaterial, setNewProdMaterial] = useState("");
+  const [newProdFinish, setNewProdFinish] = useState("");
+  const [newProdLength, setNewProdLength] = useState("");
+  const [newProdWidth, setNewProdWidth] = useState("");
+  const [newProdHeight, setNewProdHeight] = useState("");
+  const [newProdTolerance, setNewProdTolerance] = useState("");
   const [newProdDesc, setNewProdDesc] = useState("");
   const [addingProduct, setAddingProduct] = useState(false);
   const [productError, setProductError] = useState<string | null>(null);
 
   // CAD Drawings Drawer/Modal
   const [selectedProductForCad, setSelectedProductForCad] = useState<ProductItem | null>(null);
-  const [productDrawingsList, setProductDrawingsList] = useState<DrawingItem[]>([]);
-  const [loadingDrawings, setLoadingDrawings] = useState(false);
-  const [showUploadDrawing, setShowUploadDrawing] = useState(false);
-  const [dwgNumber, setDwgNumber] = useState("");
-  const [dwgTitle, setDwgTitle] = useState("");
-  const [dwgVersion, setDwgVersion] = useState("v1.0");
-  const [selectedCadFile, setSelectedCadFile] = useState<File | null>(null);
-  const [cadFileBase64, setCadFileBase64] = useState<string>("");
-  const [uploadingDrawing, setUploadingDrawing] = useState(false);
 
   // Add Order Modal
   const [showAddOrder, setShowAddOrder] = useState(false);
   const [orderCustId, setOrderCustId] = useState("");
   const [orderNum, setOrderNum] = useState("");
-  const [orderTargetDate, setOrderTargetDate] = useState("2026-12-15");
+  const [orderTargetDate, setOrderTargetDate] = useState("");
+  const [orderSales, setOrderSales] = useState(""), [orderStart, setOrderStart] = useState(""), [newProdSpecs, setNewProdSpecs] = useState("");
+  const [stageDates,setStageDates]=useState<Record<string,string>>({assembly_fit:"",polishing:"",packing:"",dispatch:""});
+  const [stageAssignees,setStageAssignees]=useState<Record<string,string>>({assembly_fit:"",polishing:"",packing:"",dispatch:""});
+  const [orderAssignees,setOrderAssignees]=useState<{id:string;full_name:string;role_id:string}[]>([]);
+  const [editingStageTask,setEditingStageTask]=useState<{id:string;stage:string;plannedDate:string;assignedTo:string;lot?:string;allLots?:boolean;hasLots?:boolean}|null>(null);
+  const [stageEditReason,setStageEditReason]=useState("");
   const [orderPriority, setOrderPriority] = useState<"standard" | "rush" | "urgent">("standard");
   const [orderNotes, setOrderNotes] = useState("");
-  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; batch: string }[]>([]);
+  const [orderItemsInput, setOrderItemsInput] = useState<{ productId: string; quantity: number; lotSize?: number; batch: string; routing: RoutingFieldsValue }[]>([]);
   const [addingOrder, setAddingOrder] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const editingStageTaskId=editingStageTask?.id;
+  useEffect(()=>{
+    if(!showAddOrder&&!editingStageTaskId)return;
+    fetch("/api/orders/assignees").then(r=>r.json()).then(data=>setOrderAssignees(data.assignees||[])).catch(()=>{});
+  },[showAddOrder,editingStageTaskId]);
+
+  // Unified Dashboard Analytics, Task Queue & Quick Inspection Modal
+  const [dashTab, setDashTab] = useState<"overview" | "analytics" | "tasks">("tasks");
+  const [dashReport, setDashReport] = useState<{
+    kpis?: { orders?: Record<string, number> };
+    stageMetrics?: StageMetricItem[];
+    topDefectCategories?: { defect_category: string; count: number }[];
+    recentInspections?: { id: string; inspection_number: string; stage: string; status: string; sku: string; order_number: string; inspected_quantity: number; accepted_quantity: number }[];
+  } | null>(null);
+  const [opsTasks, setOpsTasks] = useState<AssignedWork | null>(null);
+  const [opsError, setOpsError] = useState(false);
+  const [showQuickInspection, setShowQuickInspection] = useState(false);
+  const [quickStage, setQuickStage] = useState<"inline" | "midline" | "final" | "raw_material" | "component" | "white_goods">("inline");
+  const [quickOrderItemKey, setQuickOrderItemKey] = useState("");
+  const [quickFloorId, setQuickFloorId] = useState("");
+  const [quickQty, setQuickQty] = useState("5");
+  const [quickReason, setQuickReason] = useState("");
+  const [creatingQuickInsp, setCreatingQuickInsp] = useState(false);
+  const [quickInspError, setQuickInspError] = useState<string | null>(null), [quickInspector, setQuickInspector] = useState("");
 
   const showToast = (type: "success" | "error", text: string) => {
     setToastMessage({ type, text });
     setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  // Long lists arrive one page at a time. Other screens only need the totals, so they ask for a single row.
+  const listRequest = useRef({ products: 0, orders: 0 });
+  const loadProducts = useCallback(async (offset = 0) => {
+    const ticket = ++listRequest.current.products, onScreen = activeTab === "products";
+    if (onScreen) setLoadingList(true);
+    try {
+      const res = await fetch(`/api/products?${new URLSearchParams({ q: onScreen ? productSearch : "", ...(onScreen && categoryFilter !== "ALL" ? { category: categoryFilter } : {}), limit: onScreen ? "50" : "1", offset: String(offset) })}`, { cache: "no-store" });
+      if (ticket !== listRequest.current.products) return;
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setProducts(current => offset ? [...current, ...data.products.filter((p: ProductItem) => !current.some(c => c.id === p.id))] : data.products); setProductTotal(data.total);
+    } catch { if (onScreen) showToast("error", "Products could not be loaded. Try again."); } finally { if (onScreen) setLoadingList(false); }
+  }, [activeTab, productSearch, categoryFilter]);
+  const loadOrders = useCallback(async (offset = 0) => {
+    const ticket = ++listRequest.current.orders, onScreen = activeTab === "orders";
+    if (onScreen) setLoadingList(true);
+    try {
+      const res = await fetch(`/api/orders?${new URLSearchParams({ q: onScreen ? orderSearch : "", limit: onScreen ? "50" : "1", offset: String(offset) })}`, { cache: "no-store" });
+      if (ticket !== listRequest.current.orders) return;
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setOrders(current => offset ? [...current, ...data.orders.filter((o: OrderItem) => !current.some(c => c.id === o.id))] : data.orders); setOrderTotal(data.total); setOrderCounts(data.counts);
+    } catch { if (onScreen) showToast("error", "Orders could not be loaded. Try again."); } finally { if (onScreen) setLoadingList(false); }
+  }, [activeTab, orderSearch]);
+  const showAllLots = async (id: string) => {
+    const res = await fetch(`/api/orders?id=${id}`, { cache: "no-store" });
+    if (!res.ok) return showToast("error", "The lots could not be loaded. Try again.");
+    const full = (await res.json()).orders[0] as OrderItem | undefined;
+    if (full) setOrders(current => current.map(o => o.id === id ? full : o));
   };
 
   const loadData = async () => {
@@ -342,17 +435,18 @@ export function DashboardShell({
       }
       const data = await res.json();
       setUser(data.user);
-      setTenants(data.availableTenants || []);
+      setGivenPassword(!!data.givenPassword); setTenants(data.availableTenants || []);
 
-      const [compRes, floorRes, usersRes, rolesRes, prodRes, catRes, custRes, ordRes] = await Promise.all([
+      // Ask only for what this role may see.
+      const allowed = (p: string) => !!data.user?.isSuperAdmin || hasPermission(data.user?.roleId || "", p);
+      const none = { ok: false, status: 403, json: async () => ({}) } as Response;
+      const [compRes, floorRes, usersRes, rolesRes, catRes, custRes] = await Promise.all([
         fetch("/api/company"),
         fetch("/api/floors"),
-        fetch("/api/users"),
-        fetch("/api/roles"),
-        fetch("/api/products"),
+        allowed("company:manage_users") ? fetch("/api/users") : none,
+        allowed("company:manage_users") ? fetch("/api/roles") : none,
         fetch("/api/categories"),
-        fetch("/api/customers"),
-        fetch("/api/orders"),
+        allowed("customers:read") ? fetch("/api/customers") : none,
       ]);
 
       if (compRes.ok) {
@@ -383,11 +477,6 @@ export function DashboardShell({
         setAvailableRoles(rolesData.roles || []);
       }
 
-      if (prodRes.ok) {
-        const prodData = await prodRes.json();
-        setProducts(prodData.products || []);
-      }
-
       if (catRes.ok) {
         const catData = await catRes.json();
         setCategories(catData.categories || []);
@@ -404,9 +493,22 @@ export function DashboardShell({
         }
       }
 
-      if (ordRes.ok) {
-        const ordData = await ordRes.json();
-        setOrders(ordData.orders || []);
+      if (allowed("products:read")) void loadProducts();
+      if (allowed("orders:read")) void loadOrders();
+
+      const [repRes, opsRes] = await Promise.all([
+        allowed("reports:view_all") || allowed("reports:read_all") ? fetch("/api/reports/dashboard").catch(() => null) : null,
+        fetch("/api/operations?view=tasks").catch(() => null),
+      ]);
+      if (repRes && repRes.ok) {
+        setDashReport(await repRes.json());
+      }
+      if (opsRes && opsRes.ok) {
+        setOpsTasks(await opsRes.json());
+        setOpsError(false);
+      } else {
+        // 401 and 403 mean this role has no assigned work, not that loading failed.
+        setOpsError(!opsRes || ![401, 403].includes(opsRes.status));
       }
     } catch (err) {
       console.error("Dashboard data load error:", err);
@@ -419,6 +521,29 @@ export function DashboardShell({
   useEffect(() => {
     loadData();
   }, []);
+
+  useOpenNew("new_order", () => setShowAddOrder(true));
+  useOpenNew("new_product", () => setShowAddProduct(true));
+  useOpenNew("new_inspection", () => setShowQuickInspection(true));
+  // /orders?order=<id> opens that order for editing, and /orders?q= starts a search.
+  useEffect(() => {
+    const url = new URL(window.location.href), order = url.searchParams.get("order"), q = url.searchParams.get("q");
+    if (initialTab !== "orders" || (!order && !q)) return;
+    if (order) setOrderOpen(order);
+    if (q) setOrderSearch(q);
+    url.searchParams.delete("order"); url.searchParams.delete("q"); window.history.replaceState(window.history.state, "", url);
+  }, [initialTab]);
+
+  // A link such as /products?product=<id> opens that product's drawings, wherever it sits in the list.
+  useEffect(() => {
+    const url = new URL(window.location.href), id = url.searchParams.get("product");
+    if (!id) return;
+    url.searchParams.delete("product"); window.history.replaceState(window.history.state, "", url);
+    fetch(`/api/products?${new URLSearchParams({ id })}`).then(async (r) => { const found = r.ok && (await r.json()).products[0]; if (found) setSelectedProductForCad(found); }).catch(() => {});
+  }, []);
+  const mayReadProducts = !!user && (user.isSuperAdmin || hasPermission(user.roleId, "products:read")), mayReadOrders = !!user && (user.isSuperAdmin || hasPermission(user.roleId, "orders:read"));
+  useEffect(() => { if (activeTab !== "products" || !mayReadProducts) return; const t = setTimeout(() => void loadProducts(), 250); return () => clearTimeout(t); }, [activeTab, mayReadProducts, loadProducts]);
+  useEffect(() => { if (activeTab !== "orders" || !mayReadOrders) return; const t = setTimeout(() => void loadOrders(), 250); return () => clearTimeout(t); }, [activeTab, mayReadOrders, loadOrders]);
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -448,22 +573,67 @@ export function DashboardShell({
     }
   };
 
-  // Open CAD drawer for product
-  const openCadDrawer = async (product: ProductItem) => {
-    setSelectedProductForCad(product);
-    setShowUploadDrawing(false);
-    setSelectedCadFile(null);
-    setCadFileBase64("");
-    setLoadingDrawings(true);
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCategoryError("");
+    setSavingCategory(true);
     try {
-      const res = await fetch(`/api/products/${product.id}/drawings`);
-      if (res.ok) {
-        const data = await res.json();
-        setProductDrawingsList(data.drawings || []);
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: categoryName.trim(), code: categoryCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCategoryError(data.error || "Could not create category.");
+        return;
       }
+      setCategories(prev => [...prev, { ...data.category, product_count: 0 }].sort((a, b) => a.name.localeCompare(b.name)));
+      setNewProdCatId(data.category.id);
+      setCategoryName("");
+      setCategoryCode("");
+      setShowAddCategory(false);
+      showToast("success", `Category '${data.category.name}' created.`);
+    } catch {
+      setCategoryError("Could not create category. Please try again.");
     } finally {
-      setLoadingDrawings(false);
+      setSavingCategory(false);
     }
+  };
+
+  const handleSaveMember = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    const fd = new FormData(e.currentTarget), name = String(fd.get("fullName") || "").trim(), phone = String(fd.get("phone") || "").trim();
+    const memberChanges = { ...(name !== editingUser.full_name ? { fullName: name } : {}), ...(phone !== (editingUser.phone || "") ? { phone } : {}) };
+    setSavingUser(true); setEditUserError("");
+    try {
+      const res = await fetch(`/api/users/${editingUser.id}`, { method:"PATCH", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({roleId:editRoleId,status:editStatus,floorIds:editFloorIds,...memberChanges}) });
+      const data = await res.json();
+      if (!res.ok) {setEditUserError(data.error || "Could not update member.");return;}
+      setEditingUser(null);showToast("success","Member updated.");await loadData();
+    } catch {setEditUserError("Could not update member.");} finally {setSavingUser(false);}
+  };
+
+  const handleInviteMember = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setInviteError(null);
+    setInvitingUser(true);
+    try {
+      const res = await fetch("/api/users", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName: inviteFullName.trim(), email: inviteEmail.trim(), phone: invitePhone.trim() || undefined, roleId: inviteRoleId,
+          initialPassword: invitePassword, floorIds: inviteFloorIds }) });
+      const data = await res.json();
+      if (!res.ok) { setInviteError(data.error || "Could not add member."); return; }
+      setShowInviteModal(false);
+      setInviteFullName(""); setInviteEmail(""); setInvitePhone(""); setInvitePassword(""); setInviteFloorIds([]);
+      setInviteRoleId("QA_INSPECTOR");
+      showToast("success", "Member added to the company.");
+      await loadData();
+    } catch {
+      setInviteError("Could not add member. Please try again.");
+    } finally { setInvitingUser(false); }
   };
 
   // Create Product
@@ -482,11 +652,12 @@ export function DashboardShell({
           categoryId: newProdCatId || undefined,
           material: newProdMaterial,
           finish: newProdFinish,
-          lengthMm: Number(newProdLength),
-          widthMm: Number(newProdWidth),
-          heightMm: Number(newProdHeight),
-          toleranceMm: Number(newProdTolerance),
+          lengthMm: newProdLength?Number(newProdLength):undefined,
+          widthMm: newProdWidth?Number(newProdWidth):undefined,
+          heightMm: newProdHeight?Number(newProdHeight):undefined,
+          toleranceMm: newProdTolerance?Number(newProdTolerance):undefined,
           description: newProdDesc || undefined,
+          constructionSpecs: newProdSpecs.trim() || undefined,
         }),
       });
 
@@ -498,84 +669,16 @@ export function DashboardShell({
 
       setNewProdSku("");
       setNewProdName("");
-      setNewProdDesc("");
+      setNewProdDesc(""); setNewProdSpecs("");
+      setNewProdMaterial("");setNewProdFinish("");setNewProdLength("");setNewProdWidth("");setNewProdHeight("");setNewProdTolerance("");
       setShowAddProduct(false);
       showToast("success", `Product '${data.product.sku}' registered in master catalog.`);
 
-      const prodRes = await fetch("/api/products");
-      if (prodRes.ok) {
-        const prodData = await prodRes.json();
-        setProducts(prodData.products || []);
-      }
+      await loadProducts();
     } catch {
       setProductError("Error communicating with server.");
     } finally {
       setAddingProduct(false);
-    }
-  };
-
-  // Upload/Register CAD Drawing
-  const handleUploadDrawing = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProductForCad) return;
-    setUploadingDrawing(true);
-
-    try {
-      let filePayloadBase64 = cadFileBase64;
-      let finalFileName = selectedCadFile ? selectedCadFile.name : `${dwgNumber}-${dwgVersion}.pdf`;
-      let finalMimeType = selectedCadFile ? (selectedCadFile.type || "application/pdf") : "application/pdf";
-
-      if (!filePayloadBase64) {
-        // Fallback for simulation if no file picked
-        filePayloadBase64 = Buffer.from(
-          `%PDF-1.4 Blueprint for ${selectedProductForCad.sku} Version ${dwgVersion} with Verified Checksum`
-        ).toString("base64");
-      }
-
-      const res = await fetch(`/api/products/${selectedProductForCad.id}/drawings`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          drawingNumber: dwgNumber,
-          title: dwgTitle,
-          version: dwgVersion,
-          fileName: finalFileName,
-          mimeType: finalMimeType,
-          fileBase64: filePayloadBase64,
-          metadata: {
-            approvedBy: user?.fullName || "QA Team",
-            sheetCount: 1,
-            originalSize: selectedCadFile ? selectedCadFile.size : 1024,
-            originalName: selectedCadFile ? selectedCadFile.name : finalFileName,
-            uploadedAt: new Date().toISOString(),
-          },
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        showToast("error", data.error || "Failed to upload CAD drawing");
-        return;
-      }
-
-      setShowUploadDrawing(false);
-      setDwgNumber("");
-      setDwgTitle("");
-      setSelectedCadFile(null);
-      setCadFileBase64("");
-      showToast("success", `CAD Drawing ${dwgVersion} uploaded and SHA-256 hashed.`);
-
-      // Refresh drawings
-      await openCadDrawer(selectedProductForCad);
-      const prodRes = await fetch("/api/products");
-      if (prodRes.ok) {
-        const prodData = await prodRes.json();
-        setProducts(prodData.products || []);
-      }
-    } catch {
-      showToast("error", "Error uploading CAD drawing.");
-    } finally {
-      setUploadingDrawing(false);
     }
   };
 
@@ -610,6 +713,38 @@ export function DashboardShell({
   };
 
   // Create Production Order
+  const handleCreateCustomer = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (savingCustomer) return;
+    const form = new FormData(e.currentTarget);
+    setCustomerError("");
+    setSavingCustomer(true);
+    try {
+      const res = await fetch("/api/customers", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: String(form.get("code") || "").trim(),
+          name: String(form.get("name") || "").trim(),
+          contactEmail: String(form.get("contactEmail") || "").trim() || undefined,
+          phone: String(form.get("phone") || "").trim() || undefined,
+          address: String(form.get("address") || "").trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.customer) {
+        setCustomerError(data.error || "Could not create customer.");
+        return;
+      }
+      const customer: CustomerItem = { ...data.customer, order_count: 0 };
+      setCustomers(prev => [...prev.filter(c => c.id !== customer.id), customer].sort((a,b) => a.name.localeCompare(b.name)));
+      setOrderCustId(customer.id);
+      setShowAddCustomer(false);
+      showToast("success", "Customer created and selected.");
+    } catch {
+      setCustomerError("Could not create customer. Please try again.");
+    } finally { setSavingCustomer(false); }
+  };
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setOrderError(null);
@@ -622,19 +757,26 @@ export function DashboardShell({
     }
 
     try {
+      const hasPolishing=orderItemsInput.some(item=>needsPolishing(item.routing));
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           customerId: orderCustId || undefined,
           orderNumber: orderNum,
+          salesOrderNumber: orderSales.trim() || undefined,
+          productionStartDate: orderStart || undefined,
           targetDispatchDate: orderTargetDate,
+          stageDates:{...stageDates,dispatch:orderTargetDate,polishing:hasPolishing?stageDates.polishing:undefined},
+          stageAssignees:{...stageAssignees,polishing:hasPolishing?stageAssignees.polishing:undefined},
           priority: orderPriority,
           notes: orderNotes || undefined,
           items: orderItemsInput.map((item) => ({
             productId: item.productId,
             orderedQuantity: Number(item.quantity),
+            lotSize: item.lotSize || undefined,
             batchNumber: item.batch || undefined,
+            routing: item.routing,
           })),
         }),
       });
@@ -645,17 +787,15 @@ export function DashboardShell({
         return;
       }
 
-      setOrderNum("");
+      setOrderNum(""); setOrderSales(""); setOrderStart("");
       setOrderNotes("");
       setOrderItemsInput([]);
+      setStageDates({assembly_fit:"",polishing:"",packing:"",dispatch:""});
+      setStageAssignees({assembly_fit:"",polishing:"",packing:"",dispatch:""});
       setShowAddOrder(false);
       showToast("success", `Production Order '${data.order.order_number}' scheduled.`);
 
-      const ordRes = await fetch("/api/orders");
-      if (ordRes.ok) {
-        const ordData = await ordRes.json();
-        setOrders(ordData.orders || []);
-      }
+      await loadOrders();
     } catch {
       setOrderError("Error communicating with server.");
     } finally {
@@ -663,19 +803,145 @@ export function DashboardShell({
     }
   };
 
-  // Filtered lists
-  const filteredProducts = products.filter(
-    (p) =>
-      p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-      p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
-      (p.material && p.material.toLowerCase().includes(productSearch.toLowerCase()))
-  );
+  const saveStageTask = async (e:React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStageTask) return;
+    setOrderError(null);
+    try {
+      const res=await fetch(`/api/orders/stage-tasks/${editingStageTask.id}`,{method:"PATCH",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({plannedDate:editingStageTask.plannedDate,
+          assignedTo:editingStageTask.assignedTo,delayReason:stageEditReason,allLots:editingStageTask.allLots||undefined})});
+      const data=await res.json();
+      if(!res.ok){setOrderError(data.error||"Could not update stage task.");return;}
+      setEditingStageTask(null);setStageEditReason("");showToast("success","Stage schedule updated.");
+      await loadOrders();
+    }catch{setOrderError("Could not update stage task.");}
+  };
 
-  const filteredOrders = orders.filter(
-    (o) =>
-      o.order_number.toLowerCase().includes(orderSearch.toLowerCase()) ||
-      (o.customer_name && o.customer_name.toLowerCase().includes(orderSearch.toLowerCase()))
-  );
+  const handleQuickCreateInspection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQuickInspError(null);
+    if (!quickOrderItemKey) {
+      setQuickInspError("Select an order and product line.");
+      return;
+    }
+    const [orderId, orderItemId] = quickOrderItemKey.split("::");
+    setCreatingQuickInsp(true);
+    try {
+      const res = await fetch("/api/qc/inspections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stage: quickStage,
+          orderId,
+          orderItemId,
+          floorId: quickFloorId || undefined,
+          inspectorId: quickInspector || undefined,
+          inspectedQuantity: quickStage === "inline" ? undefined : Number(quickQty) || 5,
+          samplingRuleType: quickStage === "inline" ? "fixed_quantity" : "manual",
+          samplingReason: quickStage === "inline" ? undefined : quickReason || "Dashboard quick inspection",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setQuickInspError(data.error || "Could not start inspection.");
+        return;
+      }
+      setShowQuickInspection(false);
+      showToast("success", quickInspector ? `${data.inspection.inspection_number} is assigned. The inspector has been told.` : `Inspection ${data.inspection.inspection_number} started.`);
+      if (quickInspector) return;
+      router.push(`/qc/inspection/${data.inspection.id}`);
+    } catch {
+      setQuickInspError("Network error starting inspection.");
+    } finally {
+      setCreatingQuickInsp(false);
+    }
+  };
+
+  const roleHome = (() => {
+    const role = user?.roleId;
+    if (user?.isSuperAdmin || role === "PLATFORM_SUPER_ADMIN") return {
+      title: "Platform administration",
+      summary: "Manage tenant access and monitor platform operations.",
+      actions: [
+        { title: "Companies", text: "Add companies, set storage, switch one off", href: "/companies", icon: Building2 },
+        { title: "Security settings", text: "Review platform security controls", href: "/settings/security", icon: Lock },
+      ],
+      metrics: [["Company workspace", company?.name || user?.tenantName || "Platform"], ["Your access", "Platform administrator"]],
+    };
+    if (role === "COMPANY_ADMIN") return {
+      title: "Administration home",
+      summary: "Set up people, products, and production orders for your factory.",
+      actions: [
+        { title: "Production orders", text: "Create and track customer orders", href: "/orders", icon: ClipboardCheck },
+        { title: "Product catalog", text: "Manage products, dimensions, and drawings", href: "/products", icon: Package },
+        { title: "Team and access", text: "Invite staff and assign roles", href: "/team", icon: Users },
+        { title: "Factory setup", text: "Manage floors and departments", href: "/floors", icon: Layers },
+      ],
+      metrics: [["Products", productTotal], ["Orders", orderTotal], ["Factory floors", floors.length], ["Team members", teamMembers.length]],
+    };
+    if (role === "QA_MANAGER") return {
+      title: "Senior QC home",
+      summary: "Review quality issues, control inspection standards, and keep production moving.",
+      actions: [
+        { title: "Quality cases and CAPA", text: "Review complaints, corrective actions, and trends", href: "/quality", icon: AlertTriangle },
+        { title: "Final QC review", text: "Review finished product and dispatch readiness", href: "/workspace/final_qc", icon: ShieldCheck },
+        { title: "Inspection standards", text: "Manage checklist and sampling setup", href: "/qc/config", icon: Sliders },
+        { title: "Quality reports", text: "Review inspection performance and trends", href: "/workspace/reports", icon: BarChart3 },
+      ],
+      metrics: [["Orders in view", orderTotal], ["Products in scope", productTotal], ["Quality role", "Senior review"]],
+    };
+    if (role === "QA_INSPECTOR") return {
+      title: "Inspector home",
+      summary: "Open your inspection work, record results, and attach clear evidence.",
+      actions: [
+        { title: "Start inline inspection", text: "Record first piece and line checks", href: "/qc/inline", icon: ClipboardCheck },
+        { title: "Midline inspection", text: "Check production at its required milestone", href: "/workspace/midline_qc", icon: CheckCircle2 },
+        { title: "Test results", text: "Enter measurements and functional checks", href: "/qc/tests", icon: FileSpreadsheet },
+        { title: "Report a complaint", text: "Capture a defect with photo evidence", href: "/complaints", icon: AlertTriangle },
+      ],
+      metrics: [["Assigned orders", orderTotal], ["Products available", productTotal], ["Your role", "Quality inspector"]],
+    };
+    if (role === "PRODUCTION_SUPERVISOR") return {
+      title: "Production supervisor home",
+      summary: "Follow floor work, resolve rework, and check order readiness.",
+      actions: [
+        { title: "Production orders", text: "See order priorities and progress", href: "/orders", icon: ClipboardCheck },
+        { title: "Rework queue", text: "Update assigned repair work", href: "/workspace/rework", icon: Wrench },
+        { title: "Manufacturing flow", text: "Review stage progress and handoffs", href: "/manufacturing", icon: Layers },
+        { title: "Dispatch status", text: "Check cleared work and shipments", href: "/operations", icon: Truck },
+      ],
+      metrics: [["Visible orders", orderTotal], ["Products in scope", productTotal], ["Your role", "Production supervisor"]],
+    };
+    if (role === "PRODUCTION_STAFF") return {
+      title: "My repairs",
+      summary: "See the repairs given to you, finish them, and photograph the result.",
+      actions: [
+        { title: "Repairs", text: "Start, photograph and finish your repairs", href: "/workspace/rework", icon: Wrench },
+        { title: "Report a problem", text: "Describe it and add photos", href: "/complaints?modal=new_complaint", icon: AlertTriangle },
+      ],
+      metrics: [["Your work", "Repairs assigned to you"], ["Your access", "Production staff"]],
+    };
+    if (role === "EMPLOYEE_REPORTER") return {
+      title: "Team member home",
+      summary: "Report a product or workplace quality concern and follow its status.",
+      actions: [
+        { title: "Report a quality issue", text: "Describe the issue and add photos", href: "/complaints?modal=new_complaint", icon: AlertTriangle },
+        { title: "My reported issues", text: "Review the complaint workspace", href: "/complaints", icon: FileText },
+      ],
+      metrics: [["Available task", "Submit a concern"], ["Your access", "Employee reporter"]],
+    };
+    return {
+      title: role === "AUDITOR" ? "Audit and reports home" : "Workspace home",
+      summary: role === "AUDITOR" ? "Review approved quality records and reports for your company." : "Open the work available to your account.",
+      actions: [
+        { title: "Quality reports", text: "Review available quality summaries", href: "/workspace/reports", icon: BarChart3 },
+        { title: "Quality records", text: "Review cases and inspection history", href: "/quality", icon: FileText },
+        { title: "Production orders", text: "View order records", href: "/orders", icon: ClipboardCheck },
+      ],
+      metrics: [["Orders in view", orderTotal], ["Products in view", productTotal], ["Your role", role || "Workspace user"]],
+    };
+  })();
 
   if (loading) {
     return (
@@ -708,74 +974,13 @@ export function DashboardShell({
         </div>
       )}
 
-      {/* Top Application Bar */}
-      <header className="bg-qa-navy text-white border-b border-slate-700 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="md:hidden p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-qa-blue focus:outline-none"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-lg bg-qa-accent flex items-center justify-center text-white shadow">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="font-bold text-base tracking-tight block leading-tight">QA Management</span>
-                <span className="text-[10px] text-slate-300 font-mono tracking-wider uppercase block">
-                  {company?.code ? `Tenant: ${company.code}` : "Enterprise Multi-Tenant"}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {tenants.length > 1 && (
-              <div className="relative">
-                <select
-                  value={user?.tenantId || ""}
-                  onChange={(e) => handleSwitchTenant(e.target.value)}
-                  disabled={switchingTenant}
-                  className="bg-qa-blue text-white text-xs font-semibold py-1.5 px-3 pr-8 rounded-lg border border-slate-600 focus:outline-none focus:ring-1 focus:ring-qa-accent appearance-none cursor-pointer"
-                >
-                  {tenants.map((t) => (
-                    <option key={t.tenant_id} value={t.tenant_id}>
-                      {t.tenant_name} ({t.tenant_code})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-300 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            )}
-
-            <div className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-200 border border-slate-600">
-              <span className="w-1.5 h-1.5 rounded-full bg-qa-success mr-1.5"></span>
-              {user?.roleId}
-            </div>
-
-            <div className="text-right hidden sm:block">
-              <div className="text-xs font-semibold text-white leading-tight">{user?.fullName}</div>
-              <div className="text-[11px] text-slate-300 leading-tight">{user?.email}</div>
-            </div>
-
-            <button
-              onClick={handleLogout}
-              title="Sign Out"
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-qa-blue transition"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
+      <WorkspaceFrame ownPasswordNeeded={givenPassword} profile={user} tenants={tenants} onSwitch={handleSwitchTenant}
+        switching={switchingTenant} onLogout={handleLogout}>
+        <main className="min-w-0 space-y-6">
       {/* UAT Safe Mode Banner */}
       {(company?.code === "NOBLE_UAT" || user?.tenantName?.includes("UAT")) && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-950 px-4 py-2 text-xs font-medium flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-950 px-4 py-2 text-xs font-medium flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="bg-amber-500 text-slate-900 font-bold px-1.5 py-0.5 rounded text-[10px] tracking-wider uppercase">
               🧪 Safe Live UAT Mode
             </span>
@@ -809,371 +1014,20 @@ export function DashboardShell({
         </div>
       )}
 
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="md:hidden bg-qa-navy text-white border-b border-slate-700 px-4 py-3 space-y-2">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Navigation</div>
-          <button
-            onClick={() => { setActiveTab("inline_qc"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "inline_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-              <span>Inline QC</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("midline_qc"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "midline_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-              <span>Midline QC</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("rework"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "rework" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <RotateCcw className="w-4 h-4 text-qa-accent" />
-              <span>Rework & Rejections</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("final_qc"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "final_qc" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Truck className="w-4 h-4 text-qa-accent" />
-              <span>Final QC & Dispatch</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("reports"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "reports" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-qa-accent" />
-              <span>Reports & Analytics</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("launch"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "launch" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Rocket className="w-4 h-4 text-emerald-400" />
-              <span>Production Launch</span>
-            </span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("products"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "products" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Products & CAD</span>
-            </span>
-            <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded">{products.length}</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("orders"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "orders" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Package className="w-4 h-4" />
-              <span>Production Orders</span>
-            </span>
-            <span className="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded">{orders.length}</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("overview"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "overview" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>Workspace & Security</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("team"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "team" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>Team & Users</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("company"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "company" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Company & Watermark</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab("floors"); setMobileMenuOpen(false); }}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold ${
-              activeTab === "floors" ? "bg-qa-accent text-white" : "hover:bg-qa-blue"
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            <span>Factory Floors</span>
-          </button>
-        </div>
-      )}
 
-      {/* Main Body Layout */}
-      <div className="flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 gap-6">
-        {/* Sidebar Navigation */}
-        <aside className="w-64 shrink-0 hidden md:block">
-          <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm p-4 sticky top-22">
-            <div className="p-3 bg-qa-bg rounded-lg border border-qa-border mb-4">
-              <div className="flex items-center gap-2 text-qa-navy font-semibold text-xs mb-1">
-                <Building2 className="w-3.5 h-3.5 text-qa-accent" />
-                <span>Active Company</span>
-              </div>
-              <div className="text-sm font-bold text-qa-navy truncate">{user?.tenantName || "Platform View"}</div>
-              <div className="text-[11px] text-qa-muted font-mono mt-0.5">ID: {user?.tenantId?.slice(0, 8)}...</div>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Production Masters
-                </div>
-                <nav className="space-y-1">
-                  <button
-                    onClick={() => setActiveTab("products")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "products" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <FileSpreadsheet className="w-4 h-4 text-qa-accent" />
-                      <span>Products & CAD</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "products" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {products.length}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("orders")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "orders" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Package className="w-4 h-4 text-qa-accent" />
-                      <span>Production Orders</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        activeTab === "orders" ? "bg-qa-accent text-white" : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {orders.length}
-                    </span>
-                  </button>
-                </nav>
-              </div>
-
-              <div>
-                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Organization & Setup
-                </div>
-                <nav className="space-y-1">
-                  <button
-                    onClick={() => setActiveTab("overview")}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "overview" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <Layers className="w-4 h-4" />
-                    <span>Workspace Overview</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("team")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "team" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Users className="w-4 h-4" />
-                      <span>Team & Users</span>
-                    </span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 text-slate-600">
-                      {teamMembers.length}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("company")}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "company" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <Settings className="w-4 h-4" />
-                    <span>Company Profile</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab("floors")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      activeTab === "floors" ? "bg-qa-navy text-white shadow-sm" : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Building2 className="w-4 h-4" />
-                      <span>Factory Floors</span>
-                    </span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 text-slate-600">
-                      {floors.length}
-                    </span>
-                  </button>
-                </nav>
-              </div>
-
-              <div>
-                <div className="text-[10px] font-bold text-qa-muted uppercase tracking-wider px-2 mb-1.5">
-                  Quality Control
-                </div>
-                <div className="space-y-1 text-qa-muted text-xs">
-                  <button
-                    onClick={() => setActiveTab("inline_qc")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "inline_qc"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-                      <span>Inline QC</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("midline_qc")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "midline_qc"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <ClipboardCheck className="w-4 h-4 text-qa-accent" />
-                      <span>Midline QC</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("rework")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "rework"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <RotateCcw className="w-4 h-4 text-qa-accent" />
-                      <span>Rework & Rejections</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("final_qc")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "final_qc"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Truck className="w-4 h-4 text-qa-accent" />
-                      <span>Final QC & Dispatch</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("reports")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "reports"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <BarChart3 className="w-4 h-4 text-qa-accent" />
-                      <span>Reports & Analytics</span>
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("launch")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg font-semibold transition ${
-                      activeTab === "launch"
-                        ? "bg-qa-navy text-white shadow-sm"
-                        : "text-qa-text hover:bg-qa-bg"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Rocket className="w-4 h-4 text-emerald-500" />
-                      <span>Production Launch</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Main Workspace Area */}
-        <main className="flex-1 min-w-0">
           {/* TAB: INLINE QC (FIRST-5 PIECES PROTOCOL) */}
           {activeTab === "inline_qc" && (
-            <InlineQCModule
-              user={user}
-              orders={orders}
-              floors={floors}
-              showToast={showToast}
-              onRefreshOrders={loadData}
-            />
+            <LineQC key="inline" stage="inline" user={user} floors={floors}/>
           )}
           {/* TAB: MIDLINE QC (CONFIGURABLE SAMPLING - MILESTONE 7) */}
           {activeTab === "midline_qc" && (
-            <MidlineQCModule
-              user={user}
-              orders={orders}
-              floors={floors}
-              showToast={showToast}
-              onRefreshOrders={loadData}
-            />
+            <LineQC key="midline" stage="midline" user={user} floors={floors}/>
           )}
           {/* TAB: REWORK & REJECTIONS (MILESTONE 6) */}
           {activeTab === "rework" && (
             <ReworkModule
               userRole={user?.roleId}
+              userId={user?.userId}
               companyName={company?.name || user?.tenantName || undefined}
             />
           )}
@@ -1182,7 +1036,6 @@ export function DashboardShell({
           {activeTab === "final_qc" && (
             <FinalQCModule
               user={user}
-              orders={orders}
               floors={floors}
               showToast={showToast}
               onRefreshOrders={loadData}
@@ -1202,8 +1055,9 @@ export function DashboardShell({
           {/* TAB: PRODUCTION LAUNCH & SECURITY (MILESTONE 10) */}
           {activeTab === "launch" && (
             <LaunchCenterModule
-              tenantName={company?.name || user?.tenantName || "Noble Crafts Ltd"}
+              tenantName={company?.name || user?.tenantName || "Your company"}
               userRole={user?.roleId || "QA_MANAGER"}
+              signerDefaultName={user?.fullName || ""}
             />
           )}
 
@@ -1212,20 +1066,39 @@ export function DashboardShell({
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
                 <div>
-                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Product Catalog</h1>
+                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Products and drawings</h1>
                   <p className="text-sm text-qa-muted mt-1">
                     Manage products, specifications, dimensional tolerances, and CAD blueprints.
                   </p>
                 </div>
-                <button
+                {hasPermission(user?.roleId || "", "products:manage") && <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setShowImport(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-qa-border bg-white text-sm font-medium">
+                  <FileSpreadsheet className="w-4 h-4" /><span>Import from Excel</span></button><button
                   onClick={() => setShowAddProduct(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Register Product</span>
-                </button>
+                </button></div>}
               </div>
 
+              <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor="product-category-filter" className="block text-xs font-semibold text-qa-navy mb-1">Product category</label>
+                  <select id="product-category-filter" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
+                    className="w-full bg-qa-surface border border-qa-border rounded-lg px-3 py-2 text-sm">
+                    <option value="ALL">All categories</option>
+                    <option value="NONE">Uncategorized</option>
+                    {categories.map(c => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
+                  </select>
+                </div>
+                {hasPermission(user?.roleId || "", "products:manage") && <button type="button"
+                  onClick={() => { setCategoryError(""); setShowAddCategory(true); }}
+                  className="px-4 py-2 rounded-lg border border-qa-border bg-qa-surface text-qa-navy text-sm font-semibold">
+                  + Create category
+                </button>}
+                {hasPermission(user?.roleId || "", "products:manage") && categories.some((c) => c.id === categoryFilter) && <button type="button" className="btn" onClick={() => setCategoryOpen(categories.find((c) => c.id === categoryFilter) || null)}>Edit category</button>}
+              </div>
               {/* Search Bar */}
               <div className="relative">
                 <Search className="w-4 h-4 text-qa-muted absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1241,7 +1114,7 @@ export function DashboardShell({
               {/* Products Table */}
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                  <table data-mobile-cards className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">SKU / Product</th>
@@ -1249,65 +1122,66 @@ export function DashboardShell({
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Material & Finish</th>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Dimensions (mm)</th>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Tolerance</th>
-                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">CAD Blueprints</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Drawing</th>
                         <th className="px-4 py-3 text-right font-bold text-qa-muted uppercase tracking-wider text-[11px]">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-qa-border">
-                      {filteredProducts.length === 0 ? (
+                      {products.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="px-4 py-8 text-center text-qa-muted">
-                            No products match your criteria.
+                            {loadingList ? "Loading products…" : "No products match your criteria."}
                           </td>
                         </tr>
                       ) : (
-                        filteredProducts.map((p) => (
+                        products.map((p) => (
                           <tr key={p.id} className="hover:bg-slate-50 transition">
-                            <td className="px-4 py-3">
-                              <div className="font-mono font-bold text-qa-accent">{p.sku}</div>
-                              <div className="font-semibold text-qa-navy mt-0.5">{p.name}</div>
+                            <td data-label="Product" className="px-4 py-3">
+                              <button type="button" className="row-main" onClick={() => openRecord("product", p.id)}><ProductPhoto productId={p.id} name="" decorative size="sm"/>
+                                <span><strong>{p.name}</strong><small>{p.sku}{p.status !== "active" ? ", not in use" : ""}</small></span></button>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="Category" className="px-4 py-3 whitespace-nowrap">
                               <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                                {p.category_code || "UNCATEGORIZED"}
+                                {p.category_name || p.category_code || "Uncategorized"}
                               </span>
                             </td>
-                            <td className="px-4 py-3">
-                              <div className="font-medium text-qa-navy">{p.material || "Solid Wood"}</div>
-                              <div className="text-[11px] text-qa-muted">{p.finish || "Natural Finish"}</div>
+                            <td data-label="Material & finish" className="px-4 py-3">
+                              <div className="font-medium text-qa-navy">{p.material || "Material not set"}</div>
+                              <div className="text-[11px] text-qa-muted">{p.finish || "Finish not set"}</div>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-qa-navy">
+                            <td data-label="Dimensions (mm)" className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-qa-navy">
                               {p.length_mm && p.width_mm && p.height_mm
                                 ? `${p.length_mm} × ${p.width_mm} × ${p.height_mm}`
                                 : "—"}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="Tolerance" className="px-4 py-3 whitespace-nowrap">
                               <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-50 text-qa-accent border border-blue-200">
-                                ±{Number(p.tolerance_mm).toFixed(2)} mm
+                                {p.tolerance_mm==null?"Not specified":`±${Number(p.tolerance_mm).toFixed(2)} mm`}
                               </span>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="CAD drawing" className="px-4 py-3 whitespace-nowrap">
                               {p.current_drawings && p.current_drawings.length > 0 ? (
                                 <div className="flex items-center gap-1.5">
                                   <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-qa-success border border-emerald-200 font-mono text-[10px] font-bold">
                                     {p.current_drawings[0].version}
                                   </span>
                                   <span className="text-[10px] text-qa-muted font-mono" title={p.current_drawings[0].sha256Checksum}>
-                                    SHA: {p.current_drawings[0].sha256Checksum.slice(0, 8)}...
+                                    {p.current_drawings[0].drawingNumber}
                                   </span>
                                 </div>
                               ) : (
-                                <span className="text-[11px] text-amber-600 font-medium italic">Pending CAD</span>
+                                <span className="text-[11px] text-amber-600 font-medium italic">No drawing</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <td data-label="Actions" className="px-4 py-3 text-right whitespace-nowrap">
                               <button
-                                onClick={() => openCadDrawer(p)}
+                                onClick={() => setSelectedProductForCad(p)}
                                 className="px-2.5 py-1 text-xs font-semibold text-qa-accent hover:text-qa-navy hover:bg-slate-100 rounded transition flex items-center gap-1 ml-auto"
                               >
                                 <FileCode className="w-3.5 h-3.5" />
-                                <span>CAD Specs</span>
+                                <span>Open drawing</span>
                               </button>
+                              {hasPermission(user?.roleId || "", "products:manage") && <button type="button" className="btn mt-1 ml-auto block" onClick={() => setProductOpen(p)}>Edit</button>}
                             </td>
                           </tr>
                         ))
@@ -1316,6 +1190,7 @@ export function DashboardShell({
                   </table>
                 </div>
               </div>
+              {products.length < productTotal && <div className="list-more"><span>Showing {products.length.toLocaleString("en-IN")} of {productTotal.toLocaleString("en-IN")}</span><button type="button" className="btn" disabled={loadingList} onClick={() => void loadProducts(products.length)}>{loadingList ? "Loading…" : "Show more"}</button></div>}
             </div>
           )}
 
@@ -1329,10 +1204,10 @@ export function DashboardShell({
                     Manage customer batch orders, QC gate status, and dispatch schedules.
                   </p>
                 </div>
-                <button
+                {hasPermission(user?.roleId || "", "orders:manage") && <div className="flex flex-wrap gap-2"><ExcelImport kind="orders" onSaved={() => void loadOrders()}/><button
                   onClick={() => {
-                    if (products.length > 0 && orderItemsInput.length === 0) {
-                      setOrderItemsInput([{ productId: products[0].id, quantity: 50, batch: "BATCH-01" }]);
+                    if (orderItemsInput.length === 0) {
+                      setOrderItemsInput([{ productId: "", quantity: 1, batch: "", routing: emptyRouting() }]);
                     }
                     setShowAddOrder(true);
                   }}
@@ -1340,39 +1215,40 @@ export function DashboardShell({
                 >
                   <Plus className="w-4 h-4" />
                   <span>New Order</span>
-                </button>
+                </button></div>}
               </div>
 
               {/* Order Stats */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
                   <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Active Orders</div>
-                  <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
+                  <div className="text-2xl font-bold text-qa-navy mt-1">{Object.entries(orderCounts).reduce((n,[status,count])=>["completed","cancelled","dispatched"].includes(status)?n:n+count,0)}</div>
                 </div>
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
                   <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Pending Inline QC</div>
                   <div className="text-2xl font-bold text-amber-600 mt-1">
-                    {orders.filter((o) => o.status === "pending_inline_qc").length}
+                    {orderCounts.pending_inline_qc || 0}
                   </div>
                 </div>
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
                   <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">In Production</div>
                   <div className="text-2xl font-bold text-qa-accent mt-1">
-                    {orders.filter((o) => o.status === "in_production").length}
+                    {orderCounts.in_production || 0}
                   </div>
                 </div>
                 <div className="bg-qa-surface p-4 rounded-xl border border-qa-border shadow-sm">
-                  <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Dispatch Clearance</div>
+                  <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Ready for Dispatch</div>
                   <div className="text-2xl font-bold text-qa-success mt-1">
-                    {orders.filter((o) => o.status === "dispatch_ready").length}
+                    {orderCounts.ready_for_dispatch || 0}
                   </div>
                 </div>
               </div>
 
+              <input type="search" className="search w-full" aria-label="Search orders" placeholder="Search order, customer, product or lot" value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)}/>
               {/* Orders Table */}
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                  <table data-mobile-cards className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Order #</th>
@@ -1381,43 +1257,45 @@ export function DashboardShell({
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Items & Batches</th>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Priority</th>
                         <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">QC Gate Status</th>
+                        <th className="px-4 py-3 text-left font-bold text-qa-muted uppercase tracking-wider text-[11px]">Stage schedule</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-qa-border">
-                      {filteredOrders.length === 0 ? (
+                      {orders.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-4 py-8 text-center text-qa-muted">
-                            No production orders found.
+                          <td colSpan={7} className="px-4 py-8 text-center text-qa-muted">
+                            {loadingList ? "Loading orders…" : "No production orders found."}
                           </td>
                         </tr>
                       ) : (
-                        filteredOrders.map((ord) => (
+                        orders.map((ord) => (
                           <tr key={ord.id} className="hover:bg-slate-50 transition">
-                            <td className="px-4 py-3 font-mono font-bold text-qa-navy">
-                              {ord.order_number}
+                            <td data-label="Order" className="px-4 py-3 font-mono font-bold text-qa-navy">
+                              <button type="button" className="link" onClick={() => openRecord("order", ord.id)}>{ord.order_number}</button>
+                              {ord.sales_order_number && <div className="text-xs font-normal text-qa-muted">Sales order {ord.sales_order_number}</div>}
+                              {hasPermission(user?.roleId || "", "orders:manage") && <button type="button" className="btn mt-2 block" onClick={() => setOrderOpen(ord.id)}>Edit</button>}
                             </td>
-                            <td className="px-4 py-3 font-semibold text-qa-navy">
+                            <td data-label="Customer" className="px-4 py-3 font-semibold text-qa-navy">
                               {ord.customer_name || "Direct Manufacturing"}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap text-qa-text">
+                            <td data-label="Target dispatch" className="px-4 py-3 whitespace-nowrap text-qa-text">
                               {new Date(ord.target_dispatch_date).toLocaleDateString()}
                             </td>
-                            <td className="px-4 py-3">
-                              <div className="space-y-1">
-                                {ord.items.map((item) => (
-                                  <div key={item.id} className="flex items-center gap-2">
-                                    <span className="font-mono font-bold text-qa-navy">{item.orderedQuantity}x</span>
-                                    <span className="font-medium text-slate-700">{item.productName || item.sku}</span>
-                                    {item.batchNumber && (
-                                      <span className="text-[10px] font-mono text-qa-muted bg-slate-100 px-1 py-0.2 rounded border border-slate-200">
-                                        {item.batchNumber}
-                                      </span>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
+                            <td data-label="Items & batches" className="px-4 py-3">
+                              {(() => {
+                                const many = ord.item_count > 3;
+                                const line = (item: OrderItem["items"][number]) => <div key={item.id} className="flex items-center gap-2">
+                                  <button type="button" className="row-main" onClick={() => openRecord("product", item.productId)}><ProductPhoto productId={item.productId} name="" decorative size="xs"/>
+                                    <span><strong>{item.productName || item.sku}</strong><small>{item.orderedQuantity.toLocaleString("en-IN")} pieces{item.batchNumber ? `, ${item.batchNumber}` : ""}</small></span></button></div>;
+                                if (!many) return <div className="space-y-1">{ord.items.map(line)}</div>;
+                                const names = ord.items.filter((item, i) => ord.items.findIndex((x) => x.productId === item.productId) === i);
+                                return <div className="space-y-1">{names.map((item) => <button key={item.productId} type="button" className="row-main" onClick={() => openRecord("product", item.productId)}><ProductPhoto productId={item.productId} name="" decorative size="xs"/><span><strong>{item.productName || item.sku}</strong></span></button>)}
+                                  <p className="font-semibold">{ord.total_quantity.toLocaleString("en-IN")} pieces in {ord.item_count} lines</p>
+                                  <details onToggle={(e) => { if (e.currentTarget.open && ord.items.length < ord.item_count) void showAllLots(ord.id); }}><summary className="link">Show them</summary>
+                                    <ul className="lot-list">{ord.items.map((item) => <li key={item.id}><strong>{item.batchNumber || item.sku}</strong> {item.orderedQuantity.toLocaleString("en-IN")} pieces, {item.status.replaceAll("_", " ")}</li>)}</ul></details></div>;
+                              })()}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td data-label="Priority" className="px-4 py-3 whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                                   ord.priority === "urgent"
@@ -1430,22 +1308,22 @@ export function DashboardShell({
                                 {ord.priority}
                               </span>
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              {ord.status === "pending_inline_qc" && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                  Awaiting First-5 Inline QC
-                                </span>
-                              )}
-                              {ord.status === "in_production" && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-qa-accent border border-blue-200">
-                                  In Production (Midline Eligible)
-                                </span>
-                              )}
-                              {ord.status === "dispatch_ready" && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-qa-success border border-emerald-200">
-                                  Final QC Cleared for Dispatch
-                                </span>
-                              )}
+                            <td data-label="QC status" className="px-4 py-3 whitespace-nowrap">
+                              <span className={`pill is-${ord.status === "completed" ? "ok" : ord.status === "cancelled" ? "bad" : ["on_hold","pending_inline_qc"].includes(ord.status) ? "warn" : "info"}`}>{orderLabel(ord.status)}</span>
+                            </td>
+                            <td data-label="Stage schedule" className="px-4 py-3">
+                              {(() => {
+                                const links = (item: OrderItem["items"][number], named: boolean) => (item.stageTasks||[]).map(task=>(
+                                  <button key={task.id} type="button" disabled={!user?.isSuperAdmin && !hasPermission(user?.roleId || "", "orders:manage")} className="mb-1 block min-h-9 text-left text-blue-700 underline disabled:text-inherit disabled:no-underline"
+                                    onClick={()=>{setOrderError(null);setStageEditReason(task.delayReason||"");
+                                      setEditingStageTask({id:task.id,stage:task.stage,plannedDate:String(task.plannedDate).slice(0,10),assignedTo:task.assignedTo,
+                                        lot:item.batchNumber||"",allLots:ord.items.filter(x=>x.productId===item.productId).length>1&&!named,hasLots:ord.items.filter(x=>x.productId===item.productId).length>1});}}>
+                                    {named ? `${item.batchNumber || item.sku} · ` : ""}{task.stage.replaceAll("_"," ")} · {String(task.plannedDate).slice(0,10)}
+                                  </button>));
+                                if (ord.item_count <= 3) return ord.items.flatMap((item) => links(item, ord.items.length > 1));
+                                return <>{ord.items.slice(0,1).flatMap((item) => links(item, false))}
+                                  <details onToggle={(e) => { if (e.currentTarget.open && ord.items.length < ord.item_count) void showAllLots(ord.id); }}><summary className="link">Change one lot</summary><div className="lot-list">{ord.items.flatMap((item) => links(item, true))}</div></details></>;
+                              })()}
                             </td>
                           </tr>
                         ))
@@ -1454,43 +1332,181 @@ export function DashboardShell({
                   </table>
                 </div>
               </div>
+              {orders.length < orderTotal && <div className="list-more"><span>Showing {orders.length.toLocaleString("en-IN")} of {orderTotal.toLocaleString("en-IN")}</span><button type="button" className="btn" disabled={loadingList} onClick={() => void loadOrders(orders.length)}>{loadingList ? "Loading…" : "Show more"}</button></div>}
             </div>
           )}
 
-          {/* TAB: OVERVIEW, TEAM, COMPANY, FLOORS */}
-          {activeTab === "overview" && (
-            <div className="space-y-6">
-              <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <div>
-                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">
-                    {company?.name || user?.tenantName || "Enterprise Workspace"}
-                  </h1>
-                  <p className="text-sm text-qa-muted mt-1">
-                    Quality management overview, active production volumes, and facility status.
-                  </p>
+          {/* Unified Quality Overview & Task Hub */}
+          {activeTab === "overview" && (() => {
+            const ordSum = dashReport?.kpis?.orders || {};
+            const stageData = dashReport?.stageMetrics || [];
+            const recent = dashReport?.recentInspections || [];
+            const orderStatusSlices = [
+              { label: "Pending Inline", value: Number(ordSum.pending_inline || orderCounts.pending_inline_qc || 0), color: "#f59e0b" },
+              { label: "In Production", value: Number(ordSum.in_production || orderCounts.in_production || 0), color: "#1f1f1f" },
+              { label: "Ready to Dispatch", value: Number(ordSum.ready_for_dispatch || orderCounts.ready_for_dispatch || 0), color: "#10b981" },
+              { label: "Dispatched / Done", value: Number((ordSum.partially_dispatched || 0) + (ordSum.completed || 0)), color: "#9a9a9a" },
+            ];
+            const trendPoints = recent.slice(0, 8).reverse().map((r) => ({
+              label: r.inspection_number.replace(/^QC-[A-Z]+-\d{4}-/, "#"),
+              value: Number(r.inspected_quantity || 0),
+            }));
+            const totalPendingTasks = opsTasks ? homeTasks(opsTasks).length : 0;
+            const quickWorkflows = roleHome.actions.filter(item => canOpenWorkspace(item.href.split("?")[0], user?.roleId || "") || (user?.isSuperAdmin && item.href === "/team"));
+            const canOrder = hasPermission(user?.roleId || "", "orders:manage") || user?.isSuperAdmin;
+            const canInspect = hasPermission(user?.roleId || "", "qc:create") || hasPermission(user?.roleId || "", "qc:create_assigned") || user?.isSuperAdmin;
+            const canProd = hasPermission(user?.roleId || "", "products:manage") || user?.isSuperAdmin;
+
+            return (
+              <div className="space-y-4">
+                {/* Command Header + One-Click Quick Data Entry */}
+                <section className="overview-intro is-compact">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="overview-eyebrow"><ShieldCheck size={14}/> {user?.roleId?.replaceAll("_", " ") || "Quality operations"}</div>
+                      <h1>{roleHome.title}</h1>
+                      <p>Welcome{user?.fullName ? `, ${user.fullName.split(" ")[0]}` : ""}. {roleHome.summary}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canOrder && (
+                        <button type="button" onClick={() => setShowAddOrder(true)}
+                          className="inline-flex min-h-9 items-center gap-1.5 bg-qa-navy px-3 py-1.5 text-xs font-semibold text-white">
+                          <Plus className="h-3.5 w-3.5" /><span>New Order</span>
+                        </button>
+                      )}
+                      {canInspect && (
+                        <button type="button" onClick={() => setShowQuickInspection(true)}
+                          className="inline-flex min-h-9 items-center gap-1.5 bg-qa-blue px-3 py-1.5 text-xs font-semibold text-white">
+                          <ClipboardCheck className="h-3.5 w-3.5" /><span>Start Inspection</span>
+                        </button>
+                      )}
+                      {canProd && (
+                        <button type="button" onClick={() => setShowAddProduct(true)}
+                          className="inline-flex min-h-9 items-center gap-1.5 border border-qa-border bg-white px-3 py-1.5 text-xs font-semibold text-qa-navy hover:bg-slate-50">
+                          <Package className="h-3.5 w-3.5" /><span>Add Product</span>
+                        </button>
+                      )}
+                      <button type="button" onClick={() => void loadData()}
+                        className="inline-flex min-h-9 items-center gap-1.5 border border-qa-border bg-white px-3 py-1.5 text-xs font-semibold text-qa-navy hover:bg-slate-50">
+                        <RefreshCw className="h-3.5 w-3.5" /><span>Refresh</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Dashboard Sub-tabs */}
+                <div className="quality-tabs" role="tablist" aria-label="Dashboard views">
+                  <button type="button" role="tab" aria-selected={dashTab === "tasks"}
+                    className={dashTab === "tasks" ? "selected" : ""} onClick={() => setDashTab("tasks")}>
+                    My work ({totalPendingTasks})
+                  </button>
+                  {canOpenWorkspace("/orders", user?.roleId || "") && <button type="button" role="tab" aria-selected={dashTab === "overview"}
+                    className={dashTab === "overview" ? "selected" : ""} onClick={() => setDashTab("overview")}>
+                    Quality Overview
+                  </button>}
+                  {canOpenWorkspace("/workspace/reports", user?.roleId || "") && <button type="button" role="tab" aria-selected={dashTab === "analytics"}
+                    className={dashTab === "analytics" ? "selected" : ""} onClick={() => setDashTab("analytics")}>
+                    Performance &amp; Trends
+                  </button>}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-5 border-t border-qa-border">
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Products</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{products.length}</div>
+                {dashTab === "overview" && (
+                  <>
+                {/* Process Pipeline Chevrons */}
+                <ol className="sn-chevrons" aria-label="Production order pipeline">
+                  {orderStatusSlices.map((slice) => (
+                    <li key={slice.label} className={slice.value > 0 ? "sn-chevron has-orders" : "sn-chevron"}>
+                      <span>{slice.label}</span>
+                      <strong>{slice.value}</strong>
+                    </li>
+                  ))}
+                </ol>
+
+                    <section className="snapshot-grid">
+                      {roleHome.metrics.map(([label, count]) => (
+                        <div className="snapshot-item" key={label}><span>{label}</span><strong>{count}</strong></div>
+                      ))}
+                    </section>
+
+                    {dashReport && (
+                      <section className="grid gap-4 lg:grid-cols-2">
+                        <div className="border border-qa-border bg-white p-4">
+                          <h2 className="mb-3 text-sm font-bold text-qa-navy">Inspections &amp; Outcomes by Stage</h2>
+                          <StageBarChart data={stageData} />
+                        </div>
+                        <div className="border border-qa-border bg-white p-4">
+                          <h2 className="mb-3 text-sm font-bold text-qa-navy">Production Order Pipeline</h2>
+                          <StatusDonutChart slices={orderStatusSlices} centerLabel="Orders" />
+                        </div>
+                      </section>
+                    )}
+
+                  </>
+                )}
+
+                {dashTab === "analytics" && (
+                  <div className="space-y-4">
+                    <div className="border border-qa-border bg-white p-4">
+                      <h2 className="mb-2 text-sm font-bold text-qa-navy">Recent Inspection Volume</h2>
+                      <TrendAreaChart points={trendPoints} />
+                    </div>
+                    <div className="grid gap-4 lg:grid-cols-2">
+                      <div className="border border-qa-border bg-white p-4">
+                        <h2 className="mb-3 text-sm font-bold text-qa-navy">Top Defect Categories</h2>
+                        {!dashReport?.topDefectCategories?.length ? (
+                          <p className="text-xs text-qa-muted">No defects logged yet.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {dashReport.topDefectCategories.slice(0, 6).map((d) => (
+                              <div key={d.defect_category} className="flex items-center justify-between border-b border-slate-100 pb-1.5 text-xs">
+                                <span className="font-medium capitalize text-qa-text">{d.defect_category.replaceAll("_", " ")}</span>
+                                <strong className="erp-num text-qa-navy">{d.count}</strong>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="border border-qa-border bg-white p-4">
+                        <h2 className="mb-3 text-sm font-bold text-qa-navy">Recent Inspections</h2>
+                        {!recent.length ? (
+                          <p className="text-xs text-qa-muted">No inspections recorded yet.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {recent.slice(0, 6).map((r) => (
+                              <Link key={r.id} href={`/qc/inspection/${r.id}`} className="flex items-center justify-between border-b border-slate-100 pb-1.5 text-xs hover:bg-slate-50">
+                                <span className="min-w-0 truncate font-semibold text-blue-700">{r.inspection_number} · {r.sku}</span>
+                                <span className="shrink-0 uppercase text-qa-muted">{r.status.replaceAll("_", " ")}</span>
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Orders</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{orders.length}</div>
-                  </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Factory Floors</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{floors.length}</div>
-                  </div>
-                  <div className="bg-qa-bg p-3.5 rounded-lg border border-qa-border">
-                    <div className="text-xs font-semibold text-qa-muted uppercase tracking-wider">Team Members</div>
-                    <div className="text-2xl font-bold text-qa-navy mt-1">{teamMembers.length}</div>
-                  </div>
-                </div>
+                )}
+
+                {dashTab === "tasks" && (
+                  <>
+                    {["COMPANY_ADMIN", "QA_MANAGER"].includes(user?.roleId || "") && <SetupGuide key={user?.tenantId} admin={user?.roleId === "COMPANY_ADMIN"}/>}
+                    <TaskHome work={opsTasks} error={opsError} onRetry={() => void loadData()}
+                      canApprove={hasPermission(user?.roleId || "", "qc:approve")}/>
+                    <section>
+                      <div className="section-heading"><div><h2>Quick workflows</h2><p>Jump straight into your role actions.</p></div></div>
+                      <div className="quick-grid">
+                        {quickWorkflows.map(({ title, text, href, icon: Icon }) => (
+                          <Link key={title} href={href} className="quick-card">
+                            <span className="quick-icon"><Icon size={19}/></span>
+                            <span><strong>{title}</strong><small>{text}</small></span>
+                            <ExternalLink size={14} className="quick-arrow"/>
+                          </Link>
+                        ))}
+                      </div>
+                    </section>
+                  </>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeTab === "team" && (
             <div className="space-y-5">
@@ -1501,33 +1517,40 @@ export function DashboardShell({
                     Manage company personnel, assign factory floors, and configure roles.
                   </p>
                 </div>
-                <button
+                {(user?.isSuperAdmin || hasPermission(user?.roleId || "", "company:manage_users")) && <div className="flex flex-wrap gap-2"><ExcelImport kind="staff" onSaved={() => void loadData()}/><button
                   onClick={() => setShowInviteModal(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-qa-navy hover:bg-qa-blue text-white text-sm font-medium shadow-sm transition self-start sm:self-auto"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Invite Member</span>
-                </button>
+                </button></div>}
               </div>
 
               <div className="bg-qa-surface border border-qa-border rounded-xl shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-qa-border text-xs">
+                  <table data-mobile-cards className="min-w-full divide-y divide-qa-border text-xs">
                     <thead className="bg-qa-bg">
                       <tr>
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">User</th>
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Role</th>
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Assigned Floors</th>
                         <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Status</th>
+                        <th className="px-4 py-3 text-left font-semibold text-qa-muted uppercase tracking-wider">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-qa-border">
                       {teamMembers.map((m) => (
                         <tr key={m.id} className="hover:bg-slate-50 transition">
-                          <td className="px-4 py-3 font-semibold text-qa-navy">{m.full_name} ({m.email})</td>
-                          <td className="px-4 py-3 font-mono font-bold text-qa-accent">{m.role_id}</td>
-                          <td className="px-4 py-3">{m.assigned_floors?.map((f) => f.code).join(", ") || "All Floors"}</td>
-                          <td className="px-4 py-3 font-semibold text-emerald-600">{m.membership_status.toUpperCase()}</td>
+                          <td data-label="User" className="px-4 py-3 font-semibold text-qa-navy">{m.full_name} ({m.email})</td>
+                          <td data-label="Role" className="px-4 py-3 font-mono font-bold text-qa-accent">{m.role_id}</td>
+                          <td data-label="Assigned Floors" className="px-4 py-3">{m.assigned_floors?.map((f) => f.code).join(", ") || (m.role_id === "PRODUCTION_SUPERVISOR" ? "No floor yet" : "All floors")}</td>
+                          <td data-label="Status" className={`px-4 py-3 font-semibold ${m.membership_status==="active"?"text-emerald-700":"text-amber-700"}`}>{m.membership_status.toUpperCase()}</td>
+                          <td data-label="Actions" className="px-4 py-3">{(user?.isSuperAdmin || hasPermission(user?.roleId || "", "company:manage_users")) &&
+                            <div className="actions"><button type="button" className="btn" onClick={()=>{
+                              setEditingUser(m);setEditRoleId(m.role_id);
+                              setEditStatus(m.membership_status as "active"|"suspended"|"inactive");
+                              setEditFloorIds(m.assigned_floors.map(f=>f.id));setEditUserError("");
+                            }}>Edit member</button>{m.membership_status === "active" && <ResetLinkButton id={m.id} name={m.full_name}/>}</div>}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1556,6 +1579,10 @@ export function DashboardShell({
                 </div>
               </div>
 
+              {company && <CompanyLogoPanel name={company.name} url={company.logo_url} canEdit={user?.roleId === "COMPANY_ADMIN" || !!user?.isSuperAdmin} onSaved={() => void loadData()}/>}
+              {company && company.storage_allocation_mb > 0 && <section className="panel"><h2 className="panel-title">Photo storage</h2><p>{Math.round((company.storage_used_bytes || 0) / 1048576).toLocaleString("en-IN")} MB of {company.storage_allocation_mb.toLocaleString("en-IN")} MB used.</p>{(company.storage_used_bytes || 0) > company.storage_allocation_mb * 1048576 * 0.9 && <p className="alert is-warn">Almost full. New photos are refused when it is full. Ask the platform administrator for more space.</p>}</section>}
+              {hasPermission(user?.roleId || "", "company:manage_settings") && <AlertSettings/>}
+
               {/* Legal Non-Repudiation Watermark Card */}
               <div className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm space-y-4">
                 <div className="flex items-start justify-between">
@@ -1568,9 +1595,6 @@ export function DashboardShell({
                       Every inspection photograph captured via device camera (Inline QC, Midline QC, Final QC) is burned with this permanent cryptographic watermark overlay for audit non-repudiation.
                     </p>
                   </div>
-                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded">
-                    ISO 9001 / Non-Repudiation Active
-                  </span>
                 </div>
 
                 <div className="p-4 bg-slate-900 rounded-lg border border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-inner">
@@ -1578,7 +1602,7 @@ export function DashboardShell({
                     <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-0.5">
                       Burned Watermark Text
                     </span>
-                    <span className="font-mono font-bold text-sm text-emerald-400 tracking-wide">
+                    <span className="font-mono font-bold text-sm text-white tracking-wide">
                       {company?.watermark_text || "CONFIDENTIAL QA - NO COMMERCIAL VALUE"}
                     </span>
                   </div>
@@ -1675,24 +1699,24 @@ export function DashboardShell({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
                       <span className="text-qa-muted block text-[11px] mb-0.5">Company Legal Name</span>
-                      <span className="font-bold text-sm text-qa-navy">{company?.name || "Noble Art & Craft House"}</span>
+                      <span className="font-bold text-sm text-qa-navy">{company?.name || "Not set"}</span>
                     </div>
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
                       <span className="text-qa-muted block text-[11px] mb-0.5">Organization Identifier (Tenant)</span>
-                      <span className="font-bold text-sm font-mono text-qa-navy">{company?.code || "NOBLE_CRAFTS"}</span>
+                      <span className="font-bold text-sm font-mono text-qa-navy">{company?.code || "Not set"}</span>
                     </div>
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
                       <span className="text-qa-muted block text-[11px] mb-0.5">QA Contact Email</span>
-                      <span className="font-medium text-sm text-qa-navy">{company?.email || "qa@noblecrafts.com"}</span>
+                      <span className="font-medium text-sm text-qa-navy">{company?.email || "Not set"}</span>
                     </div>
                     <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
                       <span className="text-qa-muted block text-[11px] mb-0.5">Plant Telephone</span>
-                      <span className="font-medium text-sm text-qa-navy">{company?.phone || "+91 291 2740000"}</span>
+                      <span className="font-medium text-sm text-qa-navy">{company?.phone || "Not set"}</span>
                     </div>
                     <div className="md:col-span-2 p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
                       <span className="text-qa-muted block text-[11px] mb-0.5">Manufacturing Facility Address</span>
                       <span className="font-medium text-sm text-qa-navy">
-                        {company?.address || "Industrial Area Phase II, Jodhpur, Rajasthan 342001, India"}
+                        {company?.address || "Not set"}
                       </span>
                     </div>
                   </div>
@@ -1701,336 +1725,116 @@ export function DashboardShell({
             </div>
           )}
 
-          {activeTab === "floors" && (
-            <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                <div>
-                  <h1 className="text-2xl font-bold text-qa-navy tracking-tight">Factory Floors</h1>
-                  <p className="text-sm text-qa-muted mt-1">
-                    Production areas, lines, and inspection stations.
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {floors.map((fl) => (
-                  <div key={fl.id} className="bg-qa-surface border border-qa-border rounded-xl p-5 shadow-sm">
-                    <h3 className="font-semibold text-qa-navy text-base">{fl.name} ({fl.code})</h3>
-                    <p className="text-xs text-qa-muted mt-1">{fl.description || "Active production line"}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {activeTab === "floors" && <FloorManager floors={allFloors}
+            canManage={hasPermission(user?.roleId || "", "company:manage_floors")} refresh={loadData}/>}
         </main>
-      </div>
 
-      {/* CAD DRAWINGS & SPEC SHEET DRAWER */}
       {selectedProductForCad && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex justify-end">
-          <div className="bg-qa-surface w-full max-w-2xl h-full shadow-2xl flex flex-col border-l border-qa-border overflow-hidden">
-            {/* Header */}
-            <div className="p-5 border-b border-qa-border bg-qa-navy text-white flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-bold text-qa-accent bg-blue-900/60 px-2 py-0.5 rounded border border-blue-500/30">
-                    {selectedProductForCad.sku}
-                  </span>
-                  <span className="text-xs text-slate-300">Technical Blueprint & CAD Version History</span>
-                </div>
-                <h2 className="text-base font-bold mt-1 tracking-tight">{selectedProductForCad.name}</h2>
-              </div>
-              <button
-                onClick={() => setSelectedProductForCad(null)}
-                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-qa-blue transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Content Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Technical Specifications Summary Box */}
-              <div className="bg-qa-bg border border-qa-border rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <span className="text-qa-muted block">Material</span>
-                  <span className="font-semibold text-qa-navy">{selectedProductForCad.material || "Solid Wood"}</span>
-                </div>
-                <div>
-                  <span className="text-qa-muted block">Finish</span>
-                  <span className="font-semibold text-qa-navy">{selectedProductForCad.finish || "Standard"}</span>
-                </div>
-                <div>
-                  <span className="text-qa-muted block">Dimensions (L×W×H)</span>
-                  <span className="font-semibold font-mono text-qa-navy">
-                    {selectedProductForCad.length_mm} × {selectedProductForCad.width_mm} × {selectedProductForCad.height_mm} mm
-                  </span>
-                </div>
-                <div>
-                  <span className="text-qa-muted block">Tolerance (mm)</span>
-                  <span className="font-semibold font-mono text-qa-accent">
-                    ±{Number(selectedProductForCad.tolerance_mm).toFixed(2)} mm
-                  </span>
-                </div>
-              </div>
-
-              {/* Interactive Simulated CAD Blueprint Schematic */}
-              <div className="border border-slate-700 bg-slate-900 rounded-lg p-4 relative overflow-hidden shadow-inner">
-                <div className="flex items-center justify-between border-b border-slate-700 pb-2 mb-3">
-                  <div className="flex items-center gap-2 text-xs font-mono text-emerald-400">
-                    <FileCode className="w-4 h-4" />
-                    <span>CAD SCHEMATIC VIEWER (ISO 1101 STANDARD)</span>
-                  </div>
-                  <span className="text-[10px] font-mono text-slate-400">PROJECTION: FIRST ANGLE</span>
-                </div>
-
-                {/* Wireframe Canvas Simulation */}
-                <div className="h-48 border border-dashed border-slate-700 rounded flex items-center justify-center relative bg-slate-950/50">
-                  {/* Grid Lines */}
-                  <div
-                    className="absolute inset-0 opacity-15"
-                    style={{
-                      backgroundImage: "radial-gradient(#38bdf8 1px, transparent 1px)",
-                      backgroundSize: "16px 16px",
-                    }}
-                  />
-
-                  {/* Dimension Annotations */}
-                  <div className="relative border-2 border-sky-400/80 bg-sky-400/10 w-44 h-24 rounded flex flex-col justify-between p-2">
-                    <div className="flex justify-between items-center text-[9px] font-mono text-sky-300">
-                      <span>DATUM [A]</span>
-                      <span>TOL: ±{Number(selectedProductForCad.tolerance_mm).toFixed(1)}mm</span>
-                    </div>
-                    <div className="text-center font-mono text-[10px] font-bold text-white tracking-widest">
-                      {selectedProductForCad.sku}
-                    </div>
-                    <div className="flex justify-between items-center text-[9px] font-mono text-sky-300">
-                      <span>{selectedProductForCad.length_mm}mm</span>
-                      <span>{selectedProductForCad.height_mm}mm</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                  <span>SCALE: 1:20 • UNITS: MILLIMETERS</span>
-                  <span className="text-emerald-400 font-semibold">CHECKSUM INTEGRITY VERIFIED</span>
-                </div>
-              </div>
-
-              {/* Version History & Drawing Files */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <h3 className="font-bold text-xs uppercase tracking-wider text-qa-navy">
-                    Technical Drawing Version History
-                  </h3>
-                  <button
-                    onClick={() => {
-                      setDwgNumber(`DWG-${selectedProductForCad.sku}`);
-                      setDwgTitle(`CAD Blueprint - ${selectedProductForCad.name}`);
-                      setDwgVersion(`v${(productDrawingsList.length + 1).toFixed(1)}`);
-                      setShowUploadDrawing(true);
-                    }}
-                    className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1"
-                  >
-                    <UploadCloud className="w-3.5 h-3.5" />
-                    <span>Upload New Version</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2.5">
-                  {productDrawingsList.length === 0 ? (
-                    <div className="p-4 bg-qa-bg rounded-lg border border-qa-border text-center text-xs text-qa-muted">
-                      No CAD drawing versions registered for this product yet.
-                    </div>
-                  ) : (
-                    productDrawingsList.map((dwg) => (
-                      <div
-                        key={dwg.id}
-                        className={`p-3.5 rounded-lg border text-xs flex flex-col gap-2 transition ${
-                          dwg.is_current
-                            ? "bg-blue-50/50 border-qa-accent/40 shadow-sm"
-                            : "bg-qa-bg border-qa-border opacity-75"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-qa-navy">{dwg.drawing_number}</span>
-                              <span
-                                className={`px-1.5 py-0.2 rounded font-mono text-[10px] font-bold ${
-                                  dwg.is_current
-                                    ? "bg-emerald-100 text-qa-success"
-                                    : "bg-slate-200 text-slate-700"
-                                }`}
-                              >
-                                {dwg.version} {dwg.is_current && "(CURRENT)"}
-                              </span>
-                            </div>
-                            <div className="text-qa-navy font-medium mt-0.5">{dwg.title}</div>
-                          </div>
-                          <span className="text-[10px] text-qa-muted">
-                            {new Date(dwg.created_at).toLocaleDateString()}
-                          </span>
-                        </div>
-
-                        {/* File Details & Download Link */}
-                        <div className="flex items-center justify-between text-[11px] text-qa-navy bg-white/70 p-2 rounded border border-slate-200">
-                          <div className="flex items-center gap-1.5 truncate">
-                            <FileText className="w-3.5 h-3.5 text-qa-accent shrink-0" />
-                            <span className="font-medium truncate">{dwg.file_name || `${dwg.drawing_number}.pdf`}</span>
-                            {dwg.file_size_bytes ? (
-                              <span className="text-[10px] text-qa-muted shrink-0">
-                                ({(dwg.file_size_bytes / 1024).toFixed(1)} KB)
-                              </span>
-                            ) : null}
-                          </div>
-                          <a
-                            href={dwg.file_url?.startsWith("/api/") ? dwg.file_url : `/api/products/${selectedProductForCad.id}/drawings/${dwg.id}/view`}
-                            target="_blank"
-                            rel="noreferrer"
-                            download={dwg.file_name || `${dwg.drawing_number}.pdf`}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold text-qa-accent hover:underline shrink-0 ml-2"
-                          >
-                            <Download className="w-3 h-3" />
-                            View / Download
-                          </a>
-                        </div>
-
-                        {/* SHA-256 Non-Repudiation Checksum */}
-                        <div className="bg-slate-900 text-slate-300 font-mono text-[10px] p-2 rounded flex items-center justify-between border border-slate-700">
-                          <span className="text-emerald-400 font-bold shrink-0 mr-2">SHA-256:</span>
-                          <span className="truncate">{dwg.sha256_checksum}</span>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Upload Modal Drawer Inside */}
-            {showUploadDrawing && (
-              <div className="p-5 border-t border-qa-border bg-slate-50 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-xs text-qa-navy">Upload New CAD Version</h4>
-                    <p className="text-[10px] text-qa-muted">Attach technical blueprint (PDF, DXF, SVG, DWG) for SHA-256 cryptographic registration.</p>
-                  </div>
-                  <button onClick={() => setShowUploadDrawing(false)} className="text-qa-muted hover:text-qa-navy">
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <form onSubmit={handleUploadDrawing} className="grid grid-cols-2 gap-3 text-xs">
-                  {/* File Upload Zone */}
-                  <div className="col-span-2">
-                    <label className="font-semibold block mb-1">
-                      CAD Blueprint File <span className="text-qa-accent font-normal">(PDF, DXF, SVG, DWG, PNG, JPG)</span>
-                    </label>
-                    <div className="relative border-2 border-dashed border-slate-300 hover:border-qa-accent rounded-lg p-3.5 bg-white transition flex flex-col items-center justify-center text-center cursor-pointer group">
-                      <input
-                        type="file"
-                        accept=".pdf,.dxf,.svg,.dwg,.png,.jpg,.jpeg"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          setSelectedCadFile(file);
-
-                          // Auto-fill drawing title from file name if empty
-                          if (!dwgTitle) {
-                            const nameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
-                            setDwgTitle(`CAD Blueprint - ${nameWithoutExt}`);
-                          }
-                          // Auto-fill drawing number if empty
-                          if (!dwgNumber && selectedProductForCad) {
-                            setDwgNumber(`DWG-${selectedProductForCad.sku}-${dwgVersion.replace(/\./g, "")}`);
-                          }
-
-                          const reader = new FileReader();
-                          reader.onload = () => {
-                            const result = reader.result as string;
-                            const base64 = result.includes(",") ? result.split(",")[1] : result;
-                            setCadFileBase64(base64);
-                          };
-                          reader.readAsDataURL(file);
-                        }}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                      />
-                      <UploadCloud className="w-7 h-7 text-qa-accent mb-1 group-hover:scale-110 transition-transform" />
-                      {selectedCadFile ? (
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-qa-navy text-xs truncate max-w-sm">
-                            {selectedCadFile.name}
-                          </p>
-                          <p className="text-[10px] text-emerald-600 font-medium">
-                            {(selectedCadFile.size / 1024).toFixed(1)} KB • Ready for cryptographic hashing
-                          </p>
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="font-semibold text-qa-navy text-xs">Click or drag CAD drawing here to upload</p>
-                          <p className="text-[10px] text-qa-muted mt-0.5">Supports PDF blueprints, DXF vector, SVG, DWG, PNG, or JPEG</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="font-semibold block mb-1">Drawing Number</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. DWG-TBL-001-V2"
-                      value={dwgNumber}
-                      onChange={(e) => setDwgNumber(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-semibold block mb-1">Version</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="v2.0"
-                      value={dwgVersion}
-                      onChange={(e) => setDwgVersion(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded font-mono"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="font-semibold block mb-1">Title / Drawing Description</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. CAD Blueprint with R15 Edge Curves & 35mm Tabletop Thickness"
-                      value={dwgTitle}
-                      onChange={(e) => setDwgTitle(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-white border border-qa-border rounded"
-                    />
-                  </div>
-                  <div className="col-span-2 pt-2 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowUploadDrawing(false)}
-                      className="px-3 py-1.5 rounded text-qa-muted hover:text-qa-navy"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={uploadingDrawing}
-                      className="px-4 py-1.5 bg-qa-navy text-white font-bold rounded flex items-center gap-1.5 hover:bg-slate-800 transition shadow-sm"
-                    >
-                      {uploadingDrawing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                      <span>{uploadingDrawing ? "Hashing & Saving..." : "Save Drawing Version"}</span>
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
+        <div className="drawer-backdrop" onClick={() => setSelectedProductForCad(null)}>
+          <div className="drawer" role="dialog" aria-modal="true" aria-labelledby="cad-title" onClick={(e) => e.stopPropagation()}>
+            <header><div><p>{selectedProductForCad.sku}</p><h2 id="cad-title">{selectedProductForCad.name}</h2></div>
+              <button type="button" className="icon-btn" aria-label="Close drawings" onClick={() => setSelectedProductForCad(null)}><X size={18}/></button></header>
+            <div className="drawer-body"><ProductDrawings product={selectedProductForCad} canManage={hasPermission(user?.roleId || "", "cad:manage")} onChanged={() => void loadData()}/></div>
           </div>
         </div>
       )}
 
       {/* MODAL: ADD PRODUCT */}
+      {editingUser && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="edit-member-title" className="max-h-[90dvh] w-full max-w-lg overflow-y-auto border bg-white p-5">
+            <h2 id="edit-member-title" className="text-lg font-bold">Edit {editingUser.full_name}</h2>
+            <form key={editingUser.id} onSubmit={handleSaveMember} className="mt-4 space-y-3 text-sm">
+              <label className="field">Name<input name="fullName" required minLength={2} maxLength={100} defaultValue={editingUser.full_name}/></label>
+              <label className="field">Phone, with country code<input name="phone" maxLength={50} defaultValue={editingUser.phone || ""} placeholder="+91 98765 43210"/></label>
+              <label className="block font-semibold">Role
+                <select value={editRoleId} onChange={e=>setEditRoleId(e.target.value)} className="mt-1 block w-full border p-2">
+                  {availableRoles.filter(r=>r.isAssignable && (r.id!=="PLATFORM_SUPER_ADMIN"||user?.isSuperAdmin))
+                    .map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+                </select></label>
+              <label className="block font-semibold">Status
+                <select value={editStatus} onChange={e=>setEditStatus(e.target.value as typeof editStatus)} className="mt-1 block w-full border p-2">
+                  <option value="active">Active</option><option value="suspended">Suspended</option><option value="inactive">Inactive</option>
+                </select></label>
+              <fieldset><legend className="font-semibold">Assigned floors</legend>
+                {floors.map(f=><label key={f.id} className="flex items-center gap-2 py-1">
+                  <input type="checkbox" checked={editFloorIds.includes(f.id)} onChange={e=>setEditFloorIds(prev=>
+                    e.target.checked?[...prev,f.id]:prev.filter(id=>id!==f.id))}/>{f.name}</label>)}
+              </fieldset>
+              {editUserError&&<p role="alert" className="text-red-700">{editUserError}</p>}
+              <div className="flex justify-end gap-2"><button type="button" onClick={()=>setEditingUser(null)} className="border px-3 py-2">Cancel</button>
+                <button disabled={savingUser} className="bg-qa-navy px-3 py-2 text-white">{savingUser?"Saving…":"Save member"}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+      {showInviteModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="invite-member-title"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto border border-qa-border bg-white p-5 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 id="invite-member-title" className="text-lg font-bold text-qa-navy">Invite member</h2>
+              <button type="button" aria-label="Close" onClick={() => setShowInviteModal(false)}><X size={20}/></button>
+            </div>
+            <form onSubmit={handleInviteMember} className="space-y-3 text-sm">
+              <label className="block font-semibold">Full name
+                <input autoFocus required minLength={2} maxLength={100} value={inviteFullName} onChange={e=>setInviteFullName(e.target.value)}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/></label>
+              <label className="block font-semibold">Email address
+                <input required type="email" value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/></label>
+              <label className="block font-semibold">Phone number (optional)
+                <input type="tel" value={invitePhone} onChange={e=>setInvitePhone(e.target.value)} placeholder="Country code and number"
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/></label>
+              <label className="block font-semibold">Role
+                <select value={inviteRoleId} onChange={e=>setInviteRoleId(e.target.value)}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2">
+                  {availableRoles.filter(r=>r.isAssignable && (r.id!=="PLATFORM_SUPER_ADMIN" || user?.isSuperAdmin))
+                    .map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+                </select></label>
+              <label className="block font-semibold">Initial password
+                <input required type="password" autoComplete="new-password" minLength={8} value={invitePassword}
+                  onChange={e=>setInvitePassword(e.target.value)} className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+                <span className="text-xs font-normal text-qa-muted">At least 8 characters. Share securely with the member.</span>
+              </label>
+              <fieldset><legend className="font-semibold">Assigned floors</legend>
+                <div className="mt-2 grid gap-2">{floors.map(f=><label key={f.id} className="flex items-center gap-2">
+                  <input type="checkbox" checked={inviteFloorIds.includes(f.id)} onChange={e=>setInviteFloorIds(prev=>
+                    e.target.checked?[...prev,f.id]:prev.filter(id=>id!==f.id))}/>{f.name} ({f.code})</label>)}</div>
+              </fieldset>
+              {inviteError && <p role="alert" className="text-red-700">{inviteError}</p>}
+              <div className="flex justify-end gap-2 border-t border-qa-border pt-3">
+                <button type="button" onClick={()=>setShowInviteModal(false)} className="border px-4 py-2">Cancel</button>
+                <button disabled={invitingUser} className="bg-qa-navy px-4 py-2 font-semibold text-white disabled:opacity-50">
+                  {invitingUser?"Adding…":"Add member"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {showAddCategory && (
+        <div className="fixed inset-0 z-[80] bg-slate-900/50 flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="category-dialog-title"
+            className="w-full max-w-md rounded-xl bg-qa-surface border border-qa-border p-5 shadow-xl">
+            <h2 id="category-dialog-title" className="text-lg font-bold text-qa-navy">Create product category</h2>
+            <form onSubmit={handleCreateCategory} className="mt-4 space-y-4 text-sm">
+              <label className="block font-semibold">Category name
+                <input required minLength={2} maxLength={100} value={categoryName} onChange={e => setCategoryName(e.target.value)}
+                  placeholder="e.g. Dining Tables" className="mt-1 w-full rounded-lg border border-qa-border bg-qa-bg px-3 py-2" />
+              </label>
+              <label className="block font-semibold">Category code
+                <input required minLength={2} maxLength={50} value={categoryCode} onChange={e => setCategoryCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. DINING" className="mt-1 w-full rounded-lg border border-qa-border bg-qa-bg px-3 py-2" />
+              </label>
+              {categoryError && <p role="alert" className="text-red-700">{categoryError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowAddCategory(false)} className="px-3 py-2 rounded-lg border">Cancel</button>
+                <button disabled={savingCategory} className="px-4 py-2 rounded-lg bg-qa-navy text-white">{savingCategory ? "Saving…" : "Save category"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
       {showAddProduct && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-lg w-full p-5 space-y-4">
@@ -2063,21 +1867,10 @@ export function DashboardShell({
                     className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono uppercase"
                   />
                 </div>
-                <div>
-                  <label className="font-semibold text-qa-text block mb-1">Category</label>
-                  <select
-                    value={newProdCatId}
-                    onChange={(e) => setNewProdCatId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold"
-                  >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SearchSelect label="Product category" required value={newProdCatId} onChange={setNewProdCatId} options={categories.map(c=>({value:c.id,label:c.name+" ("+c.code+")"}))}/>
               </div>
+              <button type="button" onClick={() => { setCategoryError(""); setShowAddCategory(true); }}
+                className="text-qa-accent font-semibold underline">+ Create a new category</button>
 
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Product Name</label>
@@ -2118,7 +1911,7 @@ export function DashboardShell({
                   <input
                     type="number"
                     value={newProdLength}
-                    onChange={(e) => setNewProdLength(Number(e.target.value))}
+                    min={1} onChange={(e) => setNewProdLength(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
                   />
                 </div>
@@ -2127,7 +1920,7 @@ export function DashboardShell({
                   <input
                     type="number"
                     value={newProdWidth}
-                    onChange={(e) => setNewProdWidth(Number(e.target.value))}
+                    min={1} onChange={(e) => setNewProdWidth(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
                   />
                 </div>
@@ -2136,7 +1929,7 @@ export function DashboardShell({
                   <input
                     type="number"
                     value={newProdHeight}
-                    onChange={(e) => setNewProdHeight(Number(e.target.value))}
+                    min={1} onChange={(e) => setNewProdHeight(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono"
                   />
                 </div>
@@ -2146,12 +1939,17 @@ export function DashboardShell({
                     type="number"
                     step="0.1"
                     value={newProdTolerance}
-                    onChange={(e) => setNewProdTolerance(Number(e.target.value))}
+                    min="0.01" onChange={(e) => setNewProdTolerance(e.target.value)}
                     className="w-full px-2.5 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono font-bold text-qa-accent"
                   />
                 </div>
               </div>
 
+              <label className="block font-semibold">Product description (optional)
+                <textarea value={newProdDesc} onChange={e=>setNewProdDesc(e.target.value)} rows={3}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+              </label>
+              <label className="field">Construction details (optional)<textarea value={newProdSpecs} rows={3} maxLength={5000} placeholder="Joints, panels, hardware and how it is built" onChange={(e) => setNewProdSpecs(e.target.value)}/></label>
               <div className="pt-3 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -2177,7 +1975,7 @@ export function DashboardShell({
       {/* MODAL: ADD ORDER */}
       {showAddOrder && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-qa-surface rounded-xl border border-qa-border shadow-xl max-w-xl w-full p-5 space-y-4">
+          <div role="dialog" aria-modal="true" aria-label="Schedule production order" className="max-h-[90dvh] overflow-y-auto bg-qa-surface border border-qa-border shadow-xl max-w-xl w-full p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-qa-border pb-3">
               <h3 className="font-bold text-sm text-qa-navy flex items-center gap-2">
                 <Package className="w-4 h-4 text-qa-accent" />
@@ -2207,22 +2005,13 @@ export function DashboardShell({
                     className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-mono uppercase"
                   />
                 </div>
-                <div>
-                  <label className="font-semibold text-qa-text block mb-1">Customer</label>
-                  <select
-                    value={orderCustId}
-                    onChange={(e) => setOrderCustId(e.target.value)}
-                    className="w-full px-3 py-2 bg-qa-bg border border-qa-border rounded-lg font-semibold truncate"
-                  >
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SearchSelect label="Customer" required value={orderCustId} onChange={setOrderCustId} options={customers.filter(c=>c.status!=="inactive").map(c=>({value:c.id,label:c.name+" ("+c.code+")"}))}/>
               </div>
+              {hasPermission(user?.roleId || "", "customers:manage") && <button type="button" className="font-semibold text-blue-700 underline"
+                onClick={()=>{setCustomerError("");setShowAddCustomer(true);}}>+ Create customer</button>}
 
+              <div className="form-grid"><label className="field">Sales order number (optional)<input value={orderSales} maxLength={100} onChange={(e) => setOrderSales(e.target.value)}/></label>
+                <label className="field">Production starts (optional)<input type="date" max={orderTargetDate || undefined} value={orderStart} onChange={(e) => setOrderStart(e.target.value)}/></label></div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-qa-text block mb-1">Target Dispatch Date</label>
@@ -2248,34 +2037,52 @@ export function DashboardShell({
                 </div>
               </div>
 
+              <fieldset className="border border-qa-border p-3">
+                <legend className="px-1 font-semibold">Stage dates and assigned employees</legend>
+                <p className="mb-2 text-qa-muted">Set dates in production order. Each employee sees their assigned work.</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {([ ["assembly_fit","Assembly"],["polishing","Polishing"],["packing","Packing"],["dispatch","Dispatch"] ] as const)
+                    .filter(([stage])=>stage!=="polishing"||orderItemsInput.some(item=>needsPolishing(item.routing)))
+                    .map(([stage,label])=>(
+                    <div key={stage} className="grid grid-cols-2 gap-2 border p-2">
+                      <label className="font-semibold">{label} date
+                        <input type="date" required value={stage==="dispatch"?orderTargetDate:stageDates[stage]}
+                          onChange={e=>stage==="dispatch"?setOrderTargetDate(e.target.value):setStageDates(v=>({...v,[stage]:e.target.value}))}
+                          className="mt-1 w-full border border-qa-border bg-white p-2"/>
+                      </label>
+                      <label className="font-semibold">Employee
+                        <select required value={stageAssignees[stage]} onChange={e=>setStageAssignees(v=>({...v,[stage]:e.target.value}))}
+                          className="mt-1 w-full border border-qa-border bg-white p-2">
+                          <option value="">Select employee</option>
+                          {orderAssignees.filter(a=>stageTaskRoles[stage].includes(a.role_id)).map(a=><option key={a.id} value={a.id}>{a.full_name}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
+
               {/* Order Items Section */}
               <div>
                 <label className="font-semibold text-qa-text block mb-1">Order Line Items</label>
-                <div className="space-y-2 p-3 bg-qa-bg rounded-lg border border-qa-border overflow-hidden">
+                <div className="space-y-3 p-3 bg-qa-bg rounded-lg border border-qa-border">
                   {orderItemsInput.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2 w-full min-w-0">
-                      <select
-                        value={item.productId}
-                        onChange={(e) => {
-                          const updated = [...orderItemsInput];
-                          updated[idx].productId = e.target.value;
-                          setOrderItemsInput(updated);
-                        }}
-                        className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-qa-border rounded font-semibold text-xs truncate"
-                      >
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.sku} — {p.name}
-                          </option>
-                        ))}
-                      </select>
+                    <div key={idx} className="space-y-3 border-b border-qa-border pb-3">
+                    <div className="flex items-center gap-2 w-full min-w-0">
+                      <div className="min-w-0 flex-1"><SearchSelect label={`Product line ${idx+1}`} required value={item.productId}
+                        onChange={value=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,productId:value}:line))}
+                        load={findProducts}/></div>
                       <input
                         type="number"
                         min="1"
+                        required
+                        aria-label={`Quantity for product line ${idx+1}`}
                         value={item.quantity}
                         onChange={(e) => {
                           const updated = [...orderItemsInput];
-                          updated[idx].quantity = Number(e.target.value);
+                          const before = Number(updated[idx].quantity), now = Number(e.target.value);
+                          // Suggest lots as the quantity becomes large, and drop the suggestion when it is small again.
+                          updated[idx] = { ...updated[idx], quantity: now, ...(now > LOTS_FROM && before <= LOTS_FROM ? { lotSize: SUGGESTED_LOT } : now <= LOTS_FROM ? { lotSize: 0 } : {}) };
                           setOrderItemsInput(updated);
                         }}
                         placeholder="Qty"
@@ -2291,17 +2098,20 @@ export function DashboardShell({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    {(Number(item.quantity) > LOTS_FROM || !!item.lotSize) && <div className="lot-split"><label className="check-row"><input type="checkbox" checked={!!item.lotSize} onChange={e=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,lotSize:e.target.checked?SUGGESTED_LOT:0}:line))}/><span>Make and check this in lots</span></label>
+                      {!!item.lotSize && <label className="field">Pieces in each lot<input type="number" min={1} max={LOTS_FROM} required value={item.lotSize} onChange={e=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,lotSize:Math.max(1,Number(e.target.value)||1)}:line))}/></label>}
+                      <p className="hint">{item.lotSize ? `${Math.ceil(item.quantity/item.lotSize).toLocaleString("en-IN")} lots. Each lot gets its own inline, midline and final check, so one bad lot does not hold up the rest.` : "Without lots, one inline check would cover the whole quantity."}</p></div>}
+                    <RoutingFields value={item.routing} onChange={routing=>setOrderItemsInput(current=>
+                      current.map((line,i)=>i===idx?{...line,routing}:line))}/>
+                    </div>
                   ))}
+                  {!productTotal&&<p role="status" className="text-sm text-slate-600">Register a product before scheduling an order.</p>}
                   <button
                     type="button"
                     onClick={() => {
-                      if (products.length > 0) {
-                        setOrderItemsInput([
-                          ...orderItemsInput,
-                          { productId: products[0].id, quantity: 20, batch: `BATCH-${orderItemsInput.length + 1}` },
-                        ]);
-                      }
+                      setOrderItemsInput(current=>[...current,{productId:"",quantity:1,batch:"",routing:emptyRouting()}]);
                     }}
+                    disabled={!productTotal}
                     className="text-xs font-semibold text-qa-accent hover:underline flex items-center gap-1 mt-1"
                   >
                     <Plus className="w-3 h-3" />
@@ -2309,6 +2119,15 @@ export function DashboardShell({
                   </button>
                 </div>
               </div>
+              {orderItemsInput.map((item,idx)=><label key={idx} className="block font-semibold">
+                Batch number · line {idx+1} (optional)
+                <input value={item.batch} maxLength={100} onChange={e=>setOrderItemsInput(current=>current.map((line,i)=>i===idx?{...line,batch:e.target.value}:line))}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+              </label>)}
+              <label className="block font-semibold">Order notes (optional)
+                <textarea value={orderNotes} onChange={e=>setOrderNotes(e.target.value)} rows={3}
+                  className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+              </label>
 
               <div className="pt-3 flex items-center justify-end gap-2">
                 <button
@@ -2331,6 +2150,129 @@ export function DashboardShell({
           </div>
         </div>
       )}
+      {editingStageTask && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+        <form onSubmit={saveStageTask} role="dialog" aria-modal="true" aria-label="Edit stage schedule"
+          className="w-full max-w-md space-y-3 border bg-white p-4 shadow-xl">
+          <h2 className="text-lg font-bold">Edit {editingStageTask.stage.replaceAll("_"," ")} task</h2>
+          {orderError&&<p role="alert" className="text-red-700">{orderError}</p>}
+          <label className="block">Planned date
+            <input type="date" required value={editingStageTask.plannedDate}
+              onChange={e=>setEditingStageTask(v=>v&&({...v,plannedDate:e.target.value}))}
+              className="mt-1 w-full border p-2"/></label>
+          <label className="block">Assigned employee
+            <select required value={editingStageTask.assignedTo}
+              onChange={e=>setEditingStageTask(v=>v&&({...v,assignedTo:e.target.value}))}
+              className="mt-1 w-full border p-2">
+              {orderAssignees.filter(a=>stageTaskRoles[editingStageTask.stage]?.includes(a.role_id)).map(a=><option key={a.id} value={a.id}>{a.full_name}</option>)}
+            </select></label>
+          {editingStageTask.hasLots && <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={!!editingStageTask.allLots}
+            onChange={e=>setEditingStageTask(v=>v&&({...v,allLots:e.target.checked}))}/>Change every lot of this product{editingStageTask.lot?`, not only ${editingStageTask.lot}`:""}</label>}
+          <label className="block">Reason for revised date
+            <textarea value={stageEditReason} onChange={e=>setStageEditReason(e.target.value)}
+              maxLength={1000} className="mt-1 w-full border p-2"/></label>
+          <div className="flex gap-2"><button type="button" onClick={()=>setEditingStageTask(null)} className="border px-3 py-2">Cancel</button>
+            <button className="bg-blue-800 px-3 py-2 text-white">Save schedule</button></div>
+        </form>
+      </div>}
+      {showAddCustomer && showAddOrder && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/50 p-4">
+        <div role="dialog" aria-modal="true" aria-labelledby="customer-title"
+          className="max-h-[90dvh] w-full max-w-md overflow-y-auto border bg-white p-5 shadow-xl">
+          <h2 id="customer-title" className="text-lg font-bold text-qa-navy">Create customer</h2>
+          <form onSubmit={handleCreateCustomer} className="mt-4 space-y-3 text-sm">
+            {[
+              ["name","Customer name",2,255,true,"text"],
+              ["code","Customer code",2,50,true,"text"],
+              ["contactEmail","Contact email",0,255,false,"email"],
+              ["phone","Phone",0,50,false,"tel"]
+            ].map(([name,label,min,max,required,type])=><label key={String(name)} className="block font-semibold">
+              {label}{!required&&" (optional)"}
+              <input name={String(name)} type={String(type)} required={Boolean(required)} minLength={Number(min)||undefined} maxLength={Number(max)}
+                autoFocus={name==="name"} className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+            </label>)}
+            <label className="block font-semibold">Address (optional)
+              <textarea name="address" rows={3} className="mt-1 block w-full border border-qa-border bg-white px-3 py-2"/>
+            </label>
+            {customerError&&<p role="alert" className="text-red-700">{customerError}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={savingCustomer} onClick={()=>setShowAddCustomer(false)} className="border px-4 py-2">Cancel</button>
+              <button disabled={savingCustomer} className="bg-qa-navy px-4 py-2 font-semibold text-white">{savingCustomer?"Saving…":"Save customer"}</button>
+            </div>
+          </form>
+        </div>
+      </div>}
+      {orderOpen && !loading && <OrderEditor key={orderOpen} canEnd={!!user?.isSuperAdmin || hasPermission(user?.roleId || "", "orders:end")} id={orderOpen} customers={customers.filter((c) => c.status !== "inactive")} canManage={!!user?.isSuperAdmin || hasPermission(user?.roleId || "", "orders:manage")} onClose={() => setOrderOpen(null)} onSaved={(text) => { showToast("success", text); void loadOrders(); }}/>}
+      {categoryOpen && <RecordForm title={`Edit ${categoryOpen.code}`} onClose={() => setCategoryOpen(null)} fields={[{ name: "name", label: "Name", required: true, minLength: 2, maxLength: 100, value: categoryOpen.name, wide: true }, { name: "description", label: "Description", type: "textarea", maxLength: 500, value: categoryOpen.description }]}
+        save={async (v) => { await sendJson(`/api/categories/${categoryOpen.id}`, "PATCH", { name: v.name, description: v.description || undefined }); showToast("success", "Category saved."); await loadData(); }}/>}
+      {showImport && <ProductImportDialog onClose={() => setShowImport(false)} onImported={async (text) => { showToast("success", text); await loadProducts(); }}/>}
+      {productOpen && <ProductEditor product={productOpen} categories={categories} onClose={() => setProductOpen(null)} onSaved={() => { showToast("success", "Product saved."); void loadProducts(); }}/>}
+      {showQuickInspection && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="quick-insp-title"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto border border-qa-border bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-qa-border pb-3">
+              <h2 id="quick-insp-title" className="text-base font-bold text-qa-navy">Start QC Inspection</h2>
+              <button type="button" onClick={() => setShowQuickInspection(false)} className="p-1 text-qa-muted hover:text-qa-navy">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleQuickCreateInspection} className="mt-4 space-y-3 text-xs">
+              {quickInspError && <p role="alert" className="border border-red-200 bg-red-50 p-2.5 text-red-700">{quickInspError}</p>}
+              <SearchSelect
+                label="Order & Product Line"
+                required
+                value={quickOrderItemKey}
+                onChange={setQuickOrderItemKey}
+                placeholder="Search order number or SKU..."
+                load={async (query) => (await findLines(query)).map((l) => ({ value: `${l.order_id}::${l.id}`, label: lineLabel(l) }))}
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block font-semibold text-qa-navy">
+                  Inspection Stage
+                  <select value={quickStage} onChange={(e) => setQuickStage(e.target.value as typeof quickStage)}
+                    className="mt-1 block w-full border border-qa-border bg-white px-3 py-2 text-xs">
+                    <option value="inline">Inline QC (First-5)</option>
+                    <option value="midline">Midline QC</option>
+                    <option value="final">Final QC</option>
+                    <option value="raw_material">Raw Material QC</option>
+                    <option value="component">Component QC</option>
+                    <option value="white_goods">White Goods QC</option>
+                  </select>
+                </label>
+                <label className="block font-semibold text-qa-navy">
+                  Factory floor
+                  <select value={quickFloorId} onChange={(e) => setQuickFloorId(e.target.value)}
+                    className="mt-1 block w-full border border-qa-border bg-white px-3 py-2 text-xs">
+                    <option value="">Use the usual floor</option>
+                    {floors.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.code})</option>)}
+                  </select>
+                </label>
+              </div>
+              {quickStage !== "inline" && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block font-semibold text-qa-navy">
+                    Sample Quantity
+                    <input type="number" min="1" max="10000" required value={quickQty} onChange={(e) => setQuickQty(e.target.value)}
+                      className="mt-1 block w-full border border-qa-border bg-white px-3 py-2 text-xs" />
+                  </label>
+                  <label className="block font-semibold text-qa-navy">
+                    Sampling Reason
+                    <input type="text" required={quickStage === "midline"} value={quickReason} onChange={(e) => setQuickReason(e.target.value)}
+                      placeholder="e.g. 50% batch check" className="mt-1 block w-full border border-qa-border bg-white px-3 py-2 text-xs" />
+                  </label>
+                </div>
+              )}
+              <InspectorPicker show={hasPermission(user?.roleId || "", "qc:create")} value={quickInspector} onChange={setQuickInspector}/>
+              <div className="flex justify-end gap-2 border-t border-qa-border pt-3">
+                <button type="button" onClick={() => setShowQuickInspection(false)} className="border border-qa-border px-4 py-2 font-semibold text-qa-navy">Cancel</button>
+                <button type="submit" disabled={creatingQuickInsp} className="bg-qa-navy px-4 py-2 font-semibold text-white disabled:opacity-50">
+                  {creatingQuickInsp ? "Saving…" : quickInspector ? "Assign" : "Create & Open Inspection"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      </WorkspaceFrame>
     </div>
   );
 }

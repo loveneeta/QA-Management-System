@@ -1,119 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { hasPermission } from "@/lib/auth/roles";
 import { withTenantContext } from "@/db";
 import { getTenantFile } from "@/lib/storage";
 import path from "path";
+import { parseDxf } from "@/lib/cad/dxf";
+import { z } from "zod";
+import { recordAuditEvent } from "@/lib/audit";
+import crypto from "crypto";
 
-function escapePdf(text: string): string {
-  return (text || "").replace(/[\\()]/g, "\\$&");
-}
+const ALLOWED_CAD_MIMES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/dxf",
+  "image/vnd.dxf",
+]);
 
-function generateBlueprintPdf(params: {
-  drawingNumber: string;
-  title: string;
-  version: string;
-  sku?: string;
-  productName?: string;
-  material?: string;
-  finish?: string;
-  dimensions?: string;
-  tolerance?: string;
-  checksum: string;
-  watermark?: string;
-}): Buffer {
-  const {
-    drawingNumber,
-    title,
-    version,
-    sku,
-    productName,
-    material,
-    finish,
-    dimensions,
-    tolerance,
-    checksum,
-    watermark,
-  } = params;
-
-  const content = [
-    "BT",
-    "/F1 18 Tf",
-    "50 730 Td",
-    `(${escapePdf(title || "CAD TECHNICAL BLUEPRINT")}) Tj`,
-    "/F1 11 Tf",
-    "0 -25 Td",
-    `(${escapePdf(`DRAWING NUMBER: ${drawingNumber}    |    VERSION: ${version}`)}) Tj`,
-    "0 -20 Td",
-    `(${escapePdf(`PRODUCT: [${sku || "N/A"}] ${productName || "Manufactured Item"}`)}) Tj`,
-    "0 -20 Td",
-    `(${escapePdf(`MATERIAL / FINISH: ${material || "Standard"}  |  ${finish || "Matte Polyurethane"}`)}) Tj`,
-    "0 -20 Td",
-    `(${escapePdf(`DIMENSIONS (L x W x H): ${dimensions || "2000 x 1000 x 760 mm"}    |    TOLERANCE: ${tolerance || "+/-2.00 mm"}`)}) Tj`,
-    "0 -20 Td",
-    `(${escapePdf(`STANDARD: ISO 1101 Geometric Product Specifications - First Angle Projection`)}) Tj`,
-    "0 -20 Td",
-    `(${escapePdf(`WATERMARK STATUS: ${watermark || "CONFIDENTIAL QA - UAT SIMULATION ONLY"}`)}) Tj`,
-    "0 -35 Td",
-    "/F1 10 Tf",
-    `(${escapePdf("CRYPTOGRAPHIC SHA-256 INTEGRITY CHECKSUM:")}) Tj`,
-    "0 -15 Td",
-    `(${escapePdf(checksum)}) Tj`,
-    "0 -40 Td",
-    "/F1 12 Tf",
-    "(----------------------------------------------------------------------------------------------) Tj",
-    "0 -20 Td",
-    "(CRITICAL MANUFACTURING TOLERANCES & BEND SPECIFICATIONS) Tj",
-    "0 -18 Td",
-    "/F1 9 Tf",
-    "(1. All primary curved profiles, edge chamfers, and corner radii must meet R15 tolerance specifications.) Tj",
-    "0 -15 Td",
-    "(2. Sheet thickness and timber tabletop depth must remain within +/-2.00mm nominal tolerance limit.) Tj",
-    "0 -15 Td",
-    "(3. This document constitutes the verified cryptographic CAD reference for all shop-floor QC stages.) Tj",
-    "ET",
-    // Outer border
-    "30 30 552 732 re S",
-    "35 35 542 722 re S",
-    // Title block box at bottom
-    "35 35 542 90 re S",
-  ].join("\n");
-
-  const streamLen = Buffer.byteLength(content, "utf8");
-
-  const pdf = `%PDF-1.4
-1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
-endobj
-2 0 obj
-<< /Type /Pages /Kids [3 0 R] /Count 1 >>
-endobj
-3 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
-endobj
-4 0 obj
-<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
-endobj
-5 0 obj
-<< /Length ${streamLen} >>
-stream
-${content}
-endstream
-endobj
-xref
-0 6
-0000000000 65535 f 
-0000000009 00000 n 
-0000000058 00000 n 
-0000000115 00000 n 
-0000000227 00000 n 
-0000000306 00000 n 
-trailer
-<< /Size 6 /Root 1 0 R >>
-startxref
-${400 + streamLen}
-%%EOF`;
-
-  return Buffer.from(pdf, "utf8");
+function sanitizeDrawingFilename(name: string): string {
+  return path.basename(name || "drawing.pdf").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "drawing.pdf";
 }
 
 export async function GET(
@@ -129,6 +35,10 @@ export async function GET(
   const session = await getSession(sessionId);
   if (!session || !session.user.tenantId) {
     return NextResponse.json({ error: "Active company context required." }, { status: 403 });
+  }
+
+  if (!hasPermission(session.user.roleId, "cad:read") && !session.user.isSuperAdmin) {
+    return NextResponse.json({ error: "Forbidden: Missing cad:read permission." }, { status: 403 });
   }
 
   // Fetch drawing and product details with tenant isolation
@@ -194,40 +104,81 @@ export async function GET(
     }
   }
 
-  // 3. If file not on disk (e.g. serverless cold container or seeded demo), dynamically synthesize standard PDF
   if (!fileBuffer) {
-    const dimensionsStr =
-      drawingData.length_mm && drawingData.width_mm && drawingData.height_mm
-        ? `${drawingData.length_mm} x ${drawingData.width_mm} x ${drawingData.height_mm} mm`
-        : "Standard Dimensions";
-    const toleranceStr = drawingData.tolerance_mm
-      ? `+/-${Number(drawingData.tolerance_mm).toFixed(2)} mm`
-      : "+/-2.00 mm";
-
-    fileBuffer = generateBlueprintPdf({
-      drawingNumber: drawingData.drawing_number,
-      title: drawingData.title,
-      version: drawingData.version,
-      sku: drawingData.sku,
-      productName: drawingData.product_name,
-      material: drawingData.material,
-      finish: drawingData.finish,
-      dimensions: dimensionsStr,
-      tolerance: toleranceStr,
-      checksum: drawingData.sha256_checksum,
-      watermark: drawingData.watermark_text || "CONFIDENTIAL QA",
-    });
+    return NextResponse.json({ error: "CAD drawing file is missing from secure storage." }, { status: 404 });
   }
+  if (!drawingData.sha256_checksum ||
+    crypto.createHash("sha256").update(fileBuffer).digest("hex") !== drawingData.sha256_checksum) {
+    return NextResponse.json({ error: "CAD drawing integrity check failed." }, { status: 409 });
+  }
+
+  if (req.nextUrl.searchParams.get("preview") === "dxf") {
+    if (!/\.dxf$/i.test(fileName)) return NextResponse.json({ error: "This drawing is not a DXF." }, { status: 400 });
+    if (fileBuffer.length > 10 * 1024 * 1024) return NextResponse.json({ error: "DXF preview supports files up to 10 MB." }, { status: 413 });
+    try {
+      const preview = parseDxf(fileBuffer.toString("utf8"));
+      const meta = drawingData.metadata as Record<string, unknown> | null;
+      return NextResponse.json({ preview, review: meta?.dimensionReview || null,
+        canReview: hasPermission(session.user.roleId, "cad:manage") || session.user.isSuperAdmin },
+        { headers: { "Cache-Control": "private, no-store" } });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to parse DXF." }, { status: 422 });
+    }
+  }
+
+  const safeMime = ALLOWED_CAD_MIMES.has(mimeType) ? mimeType : "application/octet-stream";
+  const safeName = sanitizeDrawingFilename(fileName);
+  const disposition = safeMime === "application/pdf" || safeMime.startsWith("image/") ? "inline" : "attachment";
 
   return new NextResponse(new Uint8Array(fileBuffer), {
     status: 200,
     headers: {
-      "Content-Type": mimeType,
-      "Content-Disposition": `inline; filename="${encodeURIComponent(fileName)}"`,
+      "Content-Type": safeMime,
+      "Content-Disposition": `${disposition}; filename="${safeName}"`,
       "Cache-Control": "private, no-cache, no-store, must-revalidate",
       "Pragma": "no-cache",
       "Expires": "0",
       "X-Content-Type-Options": "nosniff",
     },
   });
+}
+
+const reviewSchema = z.object({
+  length: z.number().finite().positive().nullable(),
+  width: z.number().finite().positive().nullable(),
+  height: z.number().finite().positive().nullable(),
+  note: z.string().trim().min(3).max(1000),
+  annotations: z.array(z.object({
+    feature: z.string().trim().min(1).max(100),
+    characteristic: z.enum(["straightness", "flatness", "circularity", "cylindricity", "parallelism",
+      "perpendicularity", "angularity", "position", "line profile", "surface profile", "circular run-out", "total run-out"]),
+    tolerance: z.number().finite().positive(),
+    datums: z.string().trim().max(50),
+  })).max(50).default([]),
+});
+
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string; drawingId: string }> }) {
+  const { id, drawingId } = await params;
+  const cookie = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const session = cookie ? await getSession(cookie) : null;
+  if (!session?.user.tenantId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!hasPermission(session.user.roleId, "cad:manage") && !session.user.isSuperAdmin)
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const parsed = reviewSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success || !Object.values(parsed.data).slice(0, 3).some(v => v !== null))
+    return NextResponse.json({ error: "Enter at least one verified dimension and a review note." }, { status: 400 });
+  const review = { ...parsed.data, reviewedBy: session.user.userId, reviewedAt: new Date().toISOString() };
+  const updated = await withTenantContext({ tenantId: session.user.tenantId, userId: session.user.userId,
+    isSuperAdmin: session.user.isSuperAdmin }, async client => {
+    const res = await client.query(
+      `UPDATE product_drawings SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb
+       WHERE tenant_id = $2 AND product_id = $3 AND id::text = $4 AND lower(file_name) LIKE '%.dxf'
+       RETURNING id`, [JSON.stringify({ dimensionReview: review }), session.user.tenantId, id, drawingId]);
+    return res.rows[0];
+  });
+  if (!updated) return NextResponse.json({ error: "DXF drawing not found." }, { status: 404 });
+  await recordAuditEvent({ tenantId: session.user.tenantId, userId: session.user.userId, actorRole: session.user.roleId,
+    action: "CAD_DIMENSIONS_REVIEWED", entityType: "product_drawing", entityId: updated.id,
+    changes: review, ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1" });
+  return NextResponse.json({ success: true, review });
 }

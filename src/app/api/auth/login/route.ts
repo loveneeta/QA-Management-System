@@ -1,20 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { adminPool } from "@/db";
-import { verifyPassword } from "@/lib/auth/password";
-import { createSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
-import { verifyMfaToken } from "@/lib/auth/mfa";
-import { checkRateLimit } from "@/lib/auth/rate-limit";
+import { spendPasswordTime, verifyPassword } from "@/lib/auth/password";
+import { createSession, sessionDigest, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { verifyMfaToken, hashRecoveryCode } from "@/lib/auth/mfa";
+import { rateLimiter } from "@/lib/security/rateLimiter";
 import { recordAuditEvent } from "@/lib/audit";
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
-  mfaCode: z.string().optional(),
+  email: z.string().email().max(255),
+  password: z.string().min(8).max(200),
+  mfaCode: z.string().max(64).optional(),
+  recoveryCode: z.string().max(64).optional(),
 });
 
+function extractClientIp(req: NextRequest): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first && /^[0-9a-fA-F.:]+$/.test(first)) return first;
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp && /^[0-9a-fA-F.:]+$/.test(realIp)) return realIp;
+  return "127.0.0.1";
+}
+
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
+  const ip = extractClientIp(req);
   const userAgent = req.headers.get("user-agent") || undefined;
 
   let body: unknown;
@@ -32,49 +44,66 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { email, password, mfaCode } = parsed.data;
+  const { email, password, mfaCode, recoveryCode } = parsed.data;
+  const normalizedEmail = email.toLowerCase();
 
-  // Rate limit check
-  const rateLimitKey = `login:${ip}:${email.toLowerCase()}`;
-  const rateLimit = checkRateLimit(rateLimitKey, 5, 60);
-  if (!rateLimit.allowed) {
-    await recordAuditEvent({
-      action: "AUTH_LOGIN_RATE_LIMITED",
-      entityType: "user",
-      changes: { email, ip, retryAfterSeconds: rateLimit.retryAfterSeconds },
-      ipAddress: ip,
-    });
-    return NextResponse.json(
-      { error: `Too many failed attempts. Try again in ${rateLimit.retryAfterSeconds}s.` },
-      { status: 429 }
-    );
-  }
-
+  // Connect before counting the attempt: while the database is waking up no password is checked,
+  // so the client's automatic retries must not use up the login limit.
   let client;
   try {
     client = await adminPool.connect();
   } catch (connErr) {
     console.error("Login database connection failure:", connErr);
     return NextResponse.json(
-      { error: "Database connectivity error. Authentication service is currently unavailable." },
+      { error: "Database connectivity error. Authentication service is currently unavailable.", retryable: true },
       { status: 503 }
     );
   }
 
+  // BUG-008 FIX: Shared atomic PostgreSQL-backed rate limiter (persists across instances)
+  const windowMs = (parseInt(process.env.RATE_LIMIT_LOGIN_WINDOW_SECONDS || "60", 10) || 60) * 1000;
+  const maxPerEmailIp = parseInt(process.env.RATE_LIMIT_LOGIN_MAX || "5", 10) || 5;
+  const perAddress = await rateLimiter.check(`login:${ip}:${normalizedEmail}`, {
+    windowMs,
+    max: maxPerEmailIp,
+  });
+  // The address can be changed or faked, so the account has its own, looser limit as well.
+  const perAccount = perAddress.allowed ? await rateLimiter.check(`login-account:${normalizedEmail}`, { windowMs: 15 * 60 * 1000, max: 30 }) : perAddress;
+  const emailLimit = perAccount;
+
+  if (!emailLimit.allowed) {
+    client.release();
+    await recordAuditEvent({
+      action: "AUTH_LOGIN_RATE_LIMITED",
+      entityType: "user",
+      changes: { email: normalizedEmail, ip, retryAfterSeconds: emailLimit.retryAfter },
+      ipAddress: ip,
+    }).catch(() => {});
+    return NextResponse.json(
+      { error: `Too many failed attempts. Try again in ${emailLimit.retryAfter || 60}s.` },
+      { status: 429, headers: { "Retry-After": String(emailLimit.retryAfter || 60) } }
+    );
+  }
+
+  // Opportunistic expired-entry cleanup (1% of requests, non-blocking)
+  if (Math.random() < 0.01) {
+    void rateLimiter.cleanupExpired();
+  }
+
   try {
     await client.query("BEGIN;");
-    // Elevate temporarily inside transaction to resolve cross-tenant memberships for the authenticating user
     await client.query("SELECT set_config('app.is_super_admin', 'true', true);");
 
-    // Lookup user
     const userRes = await client.query(
       `SELECT id, email, password_hash, full_name, status, mfa_enabled, mfa_secret
        FROM users WHERE LOWER(email) = LOWER($1)`,
-      [email]
+      [normalizedEmail]
     );
 
     if (userRes.rows.length === 0) {
       await client.query("ROLLBACK;");
+      // Take as long as a real check, so the answer time does not tell which emails have accounts.
+      await spendPasswordTime(password);
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
@@ -82,10 +111,10 @@ export async function POST(req: NextRequest) {
 
     if (user.status !== "active") {
       await client.query("ROLLBACK;");
-      return NextResponse.json({ error: "Account is not active. Contact administrator." }, { status: 403 });
+      // Generic message to prevent account status enumeration
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
-    // Verify password with Argon2id
     const isPasswordValid = await verifyPassword(password, user.password_hash);
     if (!isPasswordValid) {
       await client.query("ROLLBACK;");
@@ -95,31 +124,50 @@ export async function POST(req: NextRequest) {
         entityType: "user",
         entityId: user.id,
         ipAddress: ip,
-      });
+      }).catch(() => {});
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
-    // Check MFA if enabled
+    // Check MFA if enabled (supports TOTP code or single-use recovery code)
+    let usedRecoveryCode = false;
     if (user.mfa_enabled) {
-      if (!mfaCode) {
+      if (!mfaCode && !recoveryCode) {
         await client.query("ROLLBACK;");
         return NextResponse.json({ mfaRequired: true, message: "MFA code required." }, { status: 200 });
       }
-      const isMfaValid = verifyMfaToken(mfaCode, user.mfa_secret);
-      if (!isMfaValid) {
+
+      let mfaOk = false;
+      if (mfaCode) {
+        mfaOk = verifyMfaToken(mfaCode, user.mfa_secret);
+      } else if (recoveryCode) {
+        const candidateHash = hashRecoveryCode(recoveryCode);
+        const recRes = await client.query(
+          `UPDATE mfa_recovery_codes
+           SET used_at = NOW()
+           WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+           RETURNING id`,
+          [user.id, candidateHash]
+        );
+        if ((recRes.rowCount || 0) > 0) {
+          mfaOk = true;
+          usedRecoveryCode = true;
+        }
+      }
+
+      if (!mfaOk) {
         await client.query("ROLLBACK;");
         await recordAuditEvent({
           userId: user.id,
           action: "AUTH_MFA_FAILED",
           entityType: "user",
           entityId: user.id,
+          changes: { method: recoveryCode ? "recovery_code" : "totp" },
           ipAddress: ip,
-        });
+        }).catch(() => {});
         return NextResponse.json({ error: "Invalid MFA verification code." }, { status: 401 });
       }
     }
 
-    // Resolve tenant memberships
     const memRes = await client.query(
       `SELECT tm.tenant_id, tm.role_id, c.name AS tenant_name, c.status AS tenant_status
        FROM tenant_memberships tm
@@ -132,7 +180,6 @@ export async function POST(req: NextRequest) {
     let activeTenantId: string | null = null;
     let activeRoleId = "EMPLOYEE_REPORTER";
 
-    // Check if user has platform super admin role
     const superMem = memRes.rows.find((m) => m.role_id === "PLATFORM_SUPER_ADMIN");
     if (superMem) {
       activeRoleId = "PLATFORM_SUPER_ADMIN";
@@ -150,7 +197,10 @@ export async function POST(req: NextRequest) {
 
     await client.query("COMMIT;");
 
-    // Create session
+    // Clear per-user login rate limit bucket on successful login
+    await rateLimiter.reset(`login:${ip}:${normalizedEmail}`).catch(() => {});
+    await rateLimiter.reset(`login-account:${normalizedEmail}`).catch(() => {});
+
     const session = await createSession({
       userId: user.id,
       tenantId: activeTenantId,
@@ -159,40 +209,39 @@ export async function POST(req: NextRequest) {
       ipAddress: ip,
     });
 
-    // Record audit log
     await recordAuditEvent({
       tenantId: activeTenantId,
       userId: user.id,
       actorRole: activeRoleId,
-      action: "AUTH_LOGIN_SUCCESS",
+      action: usedRecoveryCode ? "AUTH_LOGIN_SUCCESS_RECOVERY_CODE" : "AUTH_LOGIN_SUCCESS",
       entityType: "session",
-      entityId: session.sessionId,
+      entityId: sessionDigest(session.sessionId),
       ipAddress: ip,
     });
 
     const response = NextResponse.json({
       success: true,
       user: session.user,
+      ...(usedRecoveryCode ? { recoveryCodeUsed: true } : {}),
     });
 
+    const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const isHttps = forwardedProto === "https" || req.nextUrl.protocol === "https:";
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
       value: session.sessionId,
       httpOnly: true,
-      secure: req.nextUrl.protocol === "https:",
+      secure: process.env.NODE_ENV === "production" && isHttps,
       sameSite: "lax",
       path: "/",
-      expires: session.expiresAt,
+      maxAge: 60 * 60 * 12,
     });
 
     return response;
-  } catch (err: any) {
-    try { await client.query("ROLLBACK;"); } catch { /* ignore */ }
-    console.error("Login unexpected error:", err);
-    return NextResponse.json(
-      { error: err.message || "Authentication error occurred." },
-      { status: 500 }
-    );
+  } catch (err) {
+    await client.query("ROLLBACK;").catch(() => {});
+    console.error("Login error:", err);
+    return NextResponse.json({ error: "Authentication service error." }, { status: 500 });
   } finally {
     client.release();
   }

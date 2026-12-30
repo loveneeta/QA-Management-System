@@ -1,6 +1,7 @@
+import { adminPool } from "@/db";
 import { NextRequest, NextResponse } from "next/server";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
-import { ROLE_DEFINITIONS } from "@/lib/auth/roles";
+import { NOT_FOR_PEOPLE, ROLE_DEFINITIONS } from "@/lib/auth/roles";
 
 export async function GET(req: NextRequest) {
   const sessionId = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -15,9 +16,10 @@ export async function GET(req: NextRequest) {
 
   // Return all tenant-assignable roles.
   // PLATFORM_SUPER_ADMIN is only exposed as assignable if the requesting user is a super admin.
+  const stored = new Set((await adminPool.query("SELECT id FROM roles")).rows.map((r) => r.id));
   const roles = Object.values(ROLE_DEFINITIONS).map((role) => ({
     ...role,
-    isAssignable: session.user.isSuperAdmin ? true : role.id !== "PLATFORM_SUPER_ADMIN",
+    isAssignable: stored.has(role.id) && !NOT_FOR_PEOPLE.includes(role.id) && (session.user.isSuperAdmin || role.id !== "PLATFORM_SUPER_ADMIN"),
   }));
 
   return NextResponse.json({

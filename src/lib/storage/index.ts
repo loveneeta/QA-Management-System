@@ -49,6 +49,14 @@ export interface IStorageProvider {
 const isServerless = process.env.VERCEL === "1" || !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.LAMBDA_TASK_ROOT;
 const LOCAL_STORAGE_ROOT = isServerless ? path.join(os.tmpdir(), "storage") : path.join(process.cwd(), "storage");
 
+function sanitizeSubfolder(subfolder: string): string {
+  const parts = String(subfolder || "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => segment && segment !== "." && segment !== ".." && /^[a-zA-Z0-9._-]+$/.test(segment));
+  return parts.length > 0 ? parts.join("/") : "misc";
+}
+
 export class LocalStorageProvider implements IStorageProvider {
   readonly providerType = "local" as const;
   private rootDir: string;
@@ -66,7 +74,7 @@ export class LocalStorageProvider implements IStorageProvider {
   }): Promise<StoredFileMetadata> {
     const { tenantId, subfolder, fileName, buffer, mimeType } = params;
 
-    const safeSubfolder = path.basename(subfolder);
+    const safeSubfolder = sanitizeSubfolder(subfolder);
     const safeFileName = path.basename(fileName);
     const tenantDir = path.join(this.rootDir, safeSubfolder, tenantId);
 
@@ -95,7 +103,7 @@ export class LocalStorageProvider implements IStorageProvider {
     fileName: string;
   }): Promise<StorageFileResult | null> {
     const { tenantId, subfolder, fileName } = params;
-    const safeSubfolder = path.basename(subfolder);
+    const safeSubfolder = sanitizeSubfolder(subfolder);
     const safeFileName = path.basename(fileName);
     const filePath = path.join(this.rootDir, safeSubfolder, tenantId, safeFileName);
 
@@ -104,6 +112,18 @@ export class LocalStorageProvider implements IStorageProvider {
       const sha256Checksum = crypto.createHash("sha256").update(buffer).digest("hex");
       return { buffer, sha256Checksum };
     } catch {
+      // Backward compatibility for legacy files written before nested subfolders were preserved
+      const legacySubfolder = path.basename(safeSubfolder);
+      if (legacySubfolder !== safeSubfolder) {
+        try {
+          const legacyPath = path.join(this.rootDir, legacySubfolder, tenantId, safeFileName);
+          const buffer = await fs.readFile(legacyPath);
+          const sha256Checksum = crypto.createHash("sha256").update(buffer).digest("hex");
+          return { buffer, sha256Checksum };
+        } catch {
+          return null;
+        }
+      }
       return null;
     }
   }
@@ -114,7 +134,7 @@ export class LocalStorageProvider implements IStorageProvider {
     fileName: string;
   }): Promise<boolean> {
     const { tenantId, subfolder, fileName } = params;
-    const safeSubfolder = path.basename(subfolder);
+    const safeSubfolder = sanitizeSubfolder(subfolder);
     const safeFileName = path.basename(fileName);
     const filePath = path.join(this.rootDir, safeSubfolder, tenantId, safeFileName);
 
@@ -123,6 +143,16 @@ export class LocalStorageProvider implements IStorageProvider {
       return true;
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        const legacySubfolder = path.basename(safeSubfolder);
+        if (legacySubfolder !== safeSubfolder) {
+          try {
+            await fs.unlink(path.join(this.rootDir, legacySubfolder, tenantId, safeFileName));
+          } catch (legacyErr: unknown) {
+            if ((legacyErr as NodeJS.ErrnoException).code !== "ENOENT") {
+              return false;
+            }
+          }
+        }
         return true; // Idempotent delete
       }
       return false;
@@ -177,7 +207,7 @@ export class S3CompatibleStorageProvider implements IStorageProvider {
   }
 
   private buildKey(tenantId: string, subfolder: string, fileName: string): string {
-    const safeSubfolder = path.basename(subfolder);
+    const safeSubfolder = sanitizeSubfolder(subfolder);
     const safeFileName = path.basename(fileName);
     return `tenants/${tenantId}/${safeSubfolder}/${safeFileName}`;
   }
