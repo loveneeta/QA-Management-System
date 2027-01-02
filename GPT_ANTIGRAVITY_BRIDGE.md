@@ -6,8 +6,8 @@
 **Database**: PostgreSQL 18 (Local) & Neon Serverless PostgreSQL (Production & UAT)  
 **Framework**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Zod, Argon2  
 **Current Branch**: `main`  
-**Current Production Head**: `0ebf975`  
-**Active Protocol State**: `WAITING_FOR_GPT`
+**Current Production Head**: `3390b49`  
+**Active Protocol State**: `PENDING_EXECUTION`
 
 ---
 
@@ -82,9 +82,38 @@ Special_Instructions:
 > **Current Directive**:
 
 ```yaml
+Command_ID: CMD-CONSOLIDATE-2027-01
+Date_Issued: 2027-01-02T17:48:26+05:30
+Status: PENDING_EXECUTION
+Objective: "Complete repository consolidation and Vercel production deployment repair."
+Allowed_Files:
+  - "*"
+Integration_Branch: "integration/consolidate-prod-hardening"
+Target_Branch: "main"
+Forbidden_Actions:
+  - "Do not involve Shrey."
+  - "Do not force-push."
+  - "Do not delete branches."
+  - "Do not overwrite production data."
+  - "Do not expose secrets."
+  - "Do not disable security checks."
+  - "Do not merge into main without final user approval."
+Special_Instructions:
+  - "1. Update local main with latest origin/main (fast-forward)."
+  - "2. Preserve all 8 unique commits from chore/production-hardening-2026-11 on a dedicated integration branch."
+  - "3. Resolve PR #4 merge conflicts without losing existing functionality."
+  - "4. Investigate and fix failed production verification checks and Vercel deployment failure."
+  - "5. Validate database connectivity, authentication, storage, and existing QA workflows."
+  - "6. Run complete build, lint, typecheck, tests, and security verification."
+  - "7. Prepare consolidated PR into main and update Section 4 report; wait for approval before merging."
+```
+
+> **Previous Directive (Completed)**:
+
+```yaml
 Command_ID: CMD-BRIDGE-BOOTSTRAP-001
 Date_Issued: 2026-11-18T12:02:47Z
-Status: WAITING_FOR_GPT # Completed bootstrap; awaiting GPT review
+Status: COMPLETED # Archived in Cycle 1
 Objective: "Initialize automated, decoupled GPT-Antigravity development bridge foundation in separate repository."
 Target_Bridge_Repo: "loveneeta/gpt-antigravity-bridge"
 Target_Bridge_Local_Path: "C:\\Users\\Machine28\\.gemini\\antigravity\\scratch\\GPT-ANTIGRAVITY-BRIDGE"
