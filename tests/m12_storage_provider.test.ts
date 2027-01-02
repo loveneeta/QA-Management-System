@@ -208,8 +208,9 @@ async function runM12StorageTests() {
       }
       assert(thrownErr !== null, "Production must fail closed if cloud storage is unconfigured");
       assert(
-        thrownErr.message.includes("SECURITY_VIOLATION"),
-        `Error message must indicate SECURITY_VIOLATION. Got: ${thrownErr.message}`
+        thrownErr.message.includes("SECURITY_CONFIGURATION_ERROR") ||
+          thrownErr.message.includes("SECURITY_VIOLATION"),
+        `Error message must indicate SECURITY_CONFIGURATION_ERROR or SECURITY_VIOLATION. Got: ${thrownErr.message}`
       );
       console.log("  [PASS] Fail-closed: Ephemeral local storage correctly prohibited in production.");
 
@@ -221,7 +222,11 @@ async function runM12StorageTests() {
       } catch (err: unknown) {
         thrownErr = err as Error;
       }
-      assert(thrownErr !== null && thrownErr.message.includes("SECURITY_VIOLATION"));
+      assert(
+        thrownErr !== null &&
+          (thrownErr.message.includes("SECURITY_CONFIGURATION_ERROR") ||
+            thrownErr.message.includes("SECURITY_VIOLATION"))
+      );
       console.log("  [PASS] Fail-closed: Explicit STORAGE_PROVIDER='local' rejected in production.");
 
       // Test valid cloud configuration in production

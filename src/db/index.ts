@@ -7,28 +7,53 @@ const { Pool } = pg;
 pg.types.setTypeParser(1082, (value) => value);
 
 const port = process.env.PGPORT || process.env.DATABASE_PORT || "5434";
-
 const isProd = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
-const isServerless = process.env.VERCEL === "1" || !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.LAMBDA_TASK_ROOT;
-const isBuildPhase = process.env.NEXT_PHASE?.includes("build");
+const isServerless =
+  process.env.VERCEL === "1" ||
+  !!process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  !!process.env.LAMBDA_TASK_ROOT;
+const isBuildPhase = process.env.NEXT_PHASE?.includes("build") ?? false;
 
-function resolveDbUrl(envUrl: string | undefined, defaultUser: string, defaultPw: string): string {
-  if (envUrl) return envUrl;
+function requiredDatabaseUrl(
+  explicitUrl: string | undefined,
+  localUser: string,
+  localPassword: string,
+  label: string
+): string {
+  if (explicitUrl?.trim()) return explicitUrl.trim();
+
+  // A Next.js build may import server modules without opening a database connection.
+  // Runtime production/serverless execution must never silently connect using defaults.
   if (isProd || isServerless) {
-    // Allow Next.js to import route modules during build without connecting.
-    if (isBuildPhase) return "postgresql://unconfigured:unconfigured@127.0.0.1:1/unconfigured";
-    throw new Error("Production database connection environment variable is required");
+    if (isBuildPhase) {
+      return "postgresql://build-placeholder:build-placeholder@127.0.0.1:5432/build_placeholder";
+    }
+    throw new Error(
+      `SECURITY_CONFIGURATION_ERROR: ${label} is missing. Configure a dedicated least-privilege PostgreSQL URL in the deployment environment.`
+    );
   }
-  return `postgresql://${defaultUser}:${defaultPw}@127.0.0.1:${port}/qa_management`;
+
+  return `postgresql://${encodeURIComponent(localUser)}:${encodeURIComponent(localPassword)}@127.0.0.1:${port}/qa_management`;
 }
 
-const appUrl = resolveDbUrl(
-  process.env.DATABASE_APP_URL || process.env.DATABASE_URL || process.env.POSTGRES_URL,
-  "qa_app_user", "qa_app_local_pw_2026"
+const appUrl = requiredDatabaseUrl(
+  process.env.DATABASE_APP_URL ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL,
+  "qa_app_user",
+  "qa_app_local_pw_2026",
+  "DATABASE_APP_URL (or DATABASE_URL/POSTGRES_URL)"
 );
-const adminUrl = resolveDbUrl(
-  process.env.DATABASE_ADMIN_URL || process.env.DATABASE_URL_UNPOOLED || process.env.POSTGRES_URL_NON_POOLING || process.env.DATABASE_URL || process.env.POSTGRES_URL,
-  "qa_admin", "qa_admin_local_pw_2026"
+
+const adminUrl = requiredDatabaseUrl(
+  process.env.DATABASE_ADMIN_URL ||
+    process.env.DATABASE_URL_UNPOOLED ||
+    process.env.POSTGRES_URL_NON_POOLING ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL,
+  "qa_admin",
+  "qa_admin_local_pw_2026",
+  "DATABASE_ADMIN_URL (or DATABASE_URL_UNPOOLED/POSTGRES_URL_NON_POOLING)"
 );
 
 const isNeonApp = appUrl.includes("neon.tech") || appUrl.includes("sslmode=require");
@@ -60,8 +85,7 @@ export interface TenantContext {
 
 /**
  * Execute a unit of work inside a tenant-isolated transaction.
- * Strictly injects 'app.tenant_id' and 'app.user_id' transaction-locally using set_config(..., true).
- * Enforces reset on connection release to ensure zero connection-pool leakage.
+ * Tenant settings are transaction-local and reset before the pooled client is released.
  */
 export async function withTenantContext<T>(
   context: TenantContext,
@@ -69,8 +93,10 @@ export async function withTenantContext<T>(
 ): Promise<T> {
   const client = await appPool.connect();
   let broken = false;
+  let transactionStarted = false;
   try {
     await client.query("BEGIN;");
+    transactionStarted = true;
 
     // Transaction-local parameters (third arg 'true' makes it transaction-local, equivalent to SET LOCAL), sent in one trip.
     // The two timeouts stop a stuck query, or a request that died half way, from holding a connection and its locks.
@@ -81,15 +107,17 @@ export async function withTenantContext<T>(
     );
 
     const result = await fn(client);
-
     await client.query("COMMIT;");
+    transactionStarted = false;
     return result;
   } catch (error) {
-    // If even the rollback fails the connection is dead. Report the first error, and do not reuse the connection.
-    await client.query("ROLLBACK;").catch(() => { broken = true; });
+    if (transactionStarted) {
+      // If even the rollback fails the connection is dead. Report the first error, and do not reuse the connection.
+      await client.query("ROLLBACK;").catch(() => { broken = true; });
+    }
     throw error;
   } finally {
-    // Explicit defense-in-depth: Reset context variables before returning client to the pool
+    // Restore a known-safe session state before returning a connection to the pool.
     try {
       await client.query(
         "SELECT set_config('app.tenant_id', '', false), set_config('app.user_id', '', false), set_config('app.is_super_admin', 'false', false);"
